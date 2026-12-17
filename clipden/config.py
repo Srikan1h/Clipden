@@ -1,17 +1,22 @@
 """
 Configuration management for ClipDen.
-Supports .env files, OS environment variables, and secure storage in system Keyring.
+Supports .env files, OS environment variables, and XDG local data paths for SQLite.
 """
 
 import os
-from typing import Optional, Tuple
+from pathlib import Path
+from typing import Optional
 from dotenv import load_dotenv
-import keyring
 
-KEYRING_SERVICE = "clipden"
-KEYRING_URL_KEY = "supabase_url"
-KEYRING_API_KEY = "supabase_key"
-KEYRING_SESSION_KEY = "supabase_session"
+
+def get_default_db_path() -> str:
+    """Return the default XDG-compliant local SQLite database file path."""
+    xdg_data_home = os.getenv("XDG_DATA_HOME")
+    if xdg_data_home:
+        base_dir = Path(xdg_data_home)
+    else:
+        base_dir = Path.home() / ".local" / "share"
+    return str(base_dir / "clipden" / "clipden.db")
 
 
 class Config:
@@ -26,46 +31,28 @@ class Config:
             # Local .env for development
             load_dotenv()
 
-        self._url: Optional[str] = None
-        self._key: Optional[str] = None
+        self._db_path: str = get_default_db_path()
         self._poll_interval: float = 0.35
         self.reload()
 
     def reload(self) -> None:
-        """Reload configuration from environment and keyring."""
-        # 1. First priority: Environment variables (or .env)
-        url = os.getenv("SUPABASE_URL")
-        key = os.getenv("SUPABASE_KEY")
+        """Reload configuration from environment variables."""
+        env_db_path = os.getenv("CLIPDEN_DB_PATH")
+        if env_db_path and env_db_path.strip():
+            self._db_path = os.path.expanduser(env_db_path.strip())
+        else:
+            self._db_path = get_default_db_path()
 
-        # 2. Second priority: System Keyring
-        if not url:
-            try:
-                url = keyring.get_password(KEYRING_SERVICE, KEYRING_URL_KEY)
-            except Exception:
-                url = None
-
-        if not key:
-            try:
-                key = keyring.get_password(KEYRING_SERVICE, KEYRING_API_KEY)
-            except Exception:
-                key = None
-
-        self._url = url.strip() if url else None
-        self._key = key.strip() if key else None
-
-        # Poll interval
         try:
             self._poll_interval = float(os.getenv("CLIPBOARD_POLL_INTERVAL", "0.35"))
+            if self._poll_interval <= 0:
+                self._poll_interval = 0.35
         except ValueError:
             self._poll_interval = 0.35
 
     @property
-    def supabase_url(self) -> Optional[str]:
-        return self._url
-
-    @property
-    def supabase_key(self) -> Optional[str]:
-        return self._key
+    def db_path(self) -> str:
+        return self._db_path
 
     @property
     def poll_interval(self) -> float:
@@ -73,44 +60,18 @@ class Config:
 
     @property
     def is_configured(self) -> bool:
-        return bool(self._url and self._key)
+        return bool(self._db_path)
 
-    def save_credentials(self, url: str, key: str, save_to_keyring: bool = True) -> None:
-        """Save credentials to instance, environment, and optionally system keyring."""
-        clean_url = url.strip()
-        clean_key = key.strip()
-        self._url = clean_url
-        self._key = clean_key
-        os.environ["SUPABASE_URL"] = clean_url
-        os.environ["SUPABASE_KEY"] = clean_key
+    def update_settings(self, db_path: Optional[str] = None, poll_interval: Optional[float] = None) -> None:
+        """Update runtime configuration values."""
+        if db_path is not None and db_path.strip():
+            clean_path = os.path.expanduser(db_path.strip())
+            self._db_path = clean_path
+            os.environ["CLIPDEN_DB_PATH"] = clean_path
 
-        if save_to_keyring:
-            try:
-                keyring.set_password(KEYRING_SERVICE, KEYRING_URL_KEY, clean_url)
-                keyring.set_password(KEYRING_SERVICE, KEYRING_API_KEY, clean_key)
-            except Exception as e:
-                print(f"[Config] Warning: Could not write credentials to keyring: {e}")
-
-    def save_session(self, session_json: str) -> None:
-        """Persist user session token in system keyring."""
-        try:
-            keyring.set_password(KEYRING_SERVICE, KEYRING_SESSION_KEY, session_json)
-        except Exception as e:
-            print(f"[Config] Warning: Could not save session to keyring: {e}")
-
-    def get_session(self) -> Optional[str]:
-        """Retrieve stored session token from system keyring."""
-        try:
-            return keyring.get_password(KEYRING_SERVICE, KEYRING_SESSION_KEY)
-        except Exception:
-            return None
-
-    def clear_session(self) -> None:
-        """Remove stored session token from system keyring."""
-        try:
-            keyring.delete_password(KEYRING_SERVICE, KEYRING_SESSION_KEY)
-        except Exception:
-            pass
+        if poll_interval is not None and poll_interval > 0:
+            self._poll_interval = float(poll_interval)
+            os.environ["CLIPBOARD_POLL_INTERVAL"] = str(self._poll_interval)
 
 
 # Singleton instance
