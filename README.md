@@ -1,129 +1,72 @@
-# ClipDen – Linux Desktop Clipboard Manager
+# ClipDen
 
-> **Tagline:** Everything you copy. One place to keep.
+**Everything you copy. One place to keep.**
 
-ClipDen is a lightweight, local-first, offline-capable open-source Linux desktop application built for Ubuntu (Wayland / X11) that automatically captures copied text, persists it locally in SQLite, and allows you to search, edit, delete, and retrieve previously copied snippets.
+ClipDen is a local-first clipboard manager for Linux. It keeps a searchable history of copied text, including code and multiline snippets, in a private SQLite database on your computer.
 
----
+## Install on Ubuntu
 
-## Local-First Storage & Privacy
+When a packaged release is available:
 
-ClipDen stores all clipboard history locally on your machine using Python's built-in SQLite database.
+1. Download the `ClipDen_<version>_amd64.deb` file from [GitHub Releases](https://github.com/Srikan1h/Clipden/releases).
+2. Double-click the downloaded file.
+3. Click **Install** in Ubuntu Software or App Center.
+4. Open **ClipDen** from the Applications menu.
 
-- **Default database location:** `~/.local/share/clipden/clipden.db` (or `$XDG_DATA_HOME/clipden/clipden.db`).
-- **Custom database location:** Set `CLIPDEN_DB_PATH` in your environment or `.env` file to override the default path.
-- **Complete privacy:** Your clipboard history remains exclusively on your local machine. ClipDen has no account requirement, no cloud synchronization, no telemetry, and no remote transmission of clipboard data.
+The Debian package includes the application, its Python runtime, Tk resources, bundled Bitcount Grid Double font and application assets. The current `.deb` targets recent Ubuntu x86-64 environments and has been verified on Ubuntu 26.04 LTS. Compatibility with older Ubuntu releases has not been verified and is not claimed. Ubuntu's package installer resolves the declared system dependencies, including `wl-clipboard`. No Python, pip, virtual environment or manual SQLite setup is needed to use an installed package.
 
----
+> Packaged releases have not been published yet. Until one is available, ClipDen can be run from a developer checkout using the steps below.
 
 ## Features
 
-- **Automatic Clipboard Capture (Wayland & X11):**
-  - Monitors the system clipboard in the background with minimal overhead.
-  - Automatically captures copied text and persists it to local SQLite with source `clipboard`.
-  - Automatically derives human-readable titles from the first few words or lines.
-  - Preserves multiline text, source code snippets, and special characters.
-  - Filters out consecutive duplicates and empty/whitespace-only copies.
-  - Ignores non-text formats (images, audio, files).
-  - Internal copy suppression: copying snippets within ClipDen does not trigger infinite capture loops.
-  - Pause and resume monitoring anytime with a single click.
+- Automatically capture copied text, with pause and resume controls.
+- Search snippets by title and content, and filter by Clipboard or Manual source.
+- Create, edit, copy and delete snippets.
+- Store clipboard history in local SQLite with owner-only file permissions where supported.
+- Use ClipDen offline, without an account, telemetry or cloud synchronization.
 
-- **Manual Snippet Creation:**
-  - Dedicated modal dialog with inline validation (ensures non-empty title and content).
-  - Saved with source marked as `manual` and tracked with UTC timestamps.
+## Privacy and local storage
 
-- **Browsing & Management:**
-  - Real-time search by keyword across titles and content.
-  - Filter by source (`All`, `Clipboard`, `Manual`).
-  - Snippets ordered newest first.
-  - Full details view with monospaced code viewer, metadata badges, and formatted local timestamps.
-  - Edit existing titles and content with `updated_at` tracking.
-  - Delete with safety confirmation dialog.
-  - One-click "Copy to Clipboard" with toast confirmation.
+Clipboard history stays on your machine. By default, ClipDen stores it at:
 
-- **Local SQLite Backend:**
-  - Zero-config embedded SQLite storage with WAL mode enabled.
-  - Automatically initializes schema and indexes on first launch.
-  - Restrictive owner-only permissions (`0700` directory, `0600` database file) where supported.
-
----
-
-## Technology Stack
-
-- **GUI Framework:** Python 3 + Tkinter / ttk (styled with Ubuntu modern theme)
-- **Backend / Storage:** Python built-in `sqlite3`
-- **Clipboard Management:** `wl-clipboard` (`wl-paste`, `wl-copy`) and `pyperclip`
-- **Concurrency:** Python `threading` with thread-safe `queue.Queue` for UI dispatch and background persistence
-- **Configuration:** `python-dotenv`
-- **Testing:** `pytest` unit and integration test suite
-
----
-
-## Installation & Setup
-
-### 1. Prerequisites (Ubuntu Linux)
-
-```bash
-sudo apt update
-sudo apt install -y python3 python3-venv python3-tk wl-clipboard
+```text
+~/.local/share/clipden/clipden.db
 ```
 
-### 2. Optional Configuration
+If `XDG_DATA_HOME` is set, the database is stored under `$XDG_DATA_HOME/clipden/clipden.db`. An optional `CLIPDEN_DB_PATH` environment setting can choose another database path. Removing the Debian package does not delete the database or clipboard history.
 
-ClipDen works out of the box with no configuration required. To customize the database location or clipboard polling interval, create a `.env` file in the project root (or `~/.config/clipden/config.env`):
+## Uninstall
 
-```bash
-cp .env.example .env
-```
+Use Ubuntu Software or App Center to remove ClipDen. Its local database remains in your home directory, including after package purge.
 
-Available options:
+## Developer setup
 
-```env
-# Optional custom path for the SQLite database (defaults to ~/.local/share/clipden/clipden.db)
-# CLIPDEN_DB_PATH=~/.local/share/clipden/clipden.db
-CLIPBOARD_POLL_INTERVAL=0.35
-```
+### Run from source
 
-### 3. Setup Virtual Environment
+Requirements: Python 3.10 or later, Tkinter, and `wl-clipboard` for Wayland clipboard integration.
 
 ```bash
+sudo apt install python3 python3-venv python3-tk wl-clipboard
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e .
+python main.py
+```
+
+### Tests
+
+```bash
 pip install pytest
+pytest -v
 ```
 
----
+### Build a Debian package
 
-## Running ClipDen
-
-Use the included launcher script:
+Build tools are only needed when packaging ClipDen, not when installing or using it:
 
 ```bash
-./run_clipden.sh
+pip install pyinstaller
+./scripts/build_deb.sh
 ```
 
-Or run via Python directly:
-
-```bash
-./.venv/bin/python main.py
-```
-
-### Desktop Entry
-
-To integrate ClipDen into your Ubuntu Application menu:
-
-```bash
-cp clipden.desktop ~/.local/share/applications/
-update-desktop-database ~/.local/share/applications/
-```
-
----
-
-## Running Tests
-
-Run the test suite:
-
-```bash
-./.venv/bin/pytest -v
-```
+The script creates `dist/packages/ClipDen_<version>_amd64.deb`. See [packaging/README.md](packaging/README.md) for package details and release preparation. The package can be attached to a GitHub Release; this repository workflow does not publish releases automatically.
