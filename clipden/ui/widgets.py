@@ -519,3 +519,94 @@ class RoundedDropdown(tk.Canvas):
             self.coords(self._label_id, 12, h / 2)
             self.itemconfigure(self._label_id, text=text)
             self.coords(self._chevron_id, w - 12, h / 2)
+
+
+class MinimalScrollbar(tk.Canvas):
+    """Narrow, arrowless vertical scrollbar with a rounded draggable thumb."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        command: Callable[..., None],
+        parent_bg: str = COLORS["bg_panel"],
+        width: int = 5,
+    ):
+        super().__init__(
+            parent,
+            width=width,
+            bg=parent_bg,
+            highlightthickness=0,
+            bd=0,
+            cursor="arrow",
+            takefocus=0,
+        )
+        self._command = command
+        self._first = 0.0
+        self._last = 1.0
+        self._thumb_id: Optional[int] = None
+        self._thumb_top = 0
+        self._thumb_bottom = 0
+        self._hovered = False
+        self._drag_offset: Optional[int] = None
+        self.bind("<Configure>", lambda _event: self._redraw())
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+        self.bind("<Button-1>", self._on_press)
+        self.bind("<B1-Motion>", self._on_drag)
+        self.bind("<ButtonRelease-1>", lambda _event: setattr(self, "_drag_offset", None))
+
+    def set(self, first: str, last: str) -> None:
+        self._first = max(0.0, min(1.0, float(first)))
+        self._last = max(self._first, min(1.0, float(last)))
+        self._redraw()
+
+    def _redraw(self) -> None:
+        height = self.winfo_height()
+        width = self.winfo_width()
+        if height < 4 or width < 4:
+            return
+        if self._last - self._first >= 0.999:
+            if self._thumb_id is not None:
+                self.delete(self._thumb_id)
+                self._thumb_id = None
+            return
+
+        thumb_height = max(22, int(height * (self._last - self._first)))
+        thumb_height = min(height, thumb_height)
+        self._thumb_top = int((height - thumb_height) * self._first / max(0.001, 1 - (self._last - self._first)))
+        self._thumb_bottom = self._thumb_top + thumb_height
+        color = "#929BAA" if self._hovered else "#717987"
+        points = _rounded_rect_points(0, self._thumb_top, width, self._thumb_bottom, width / 2)
+        if self._thumb_id is None:
+            self._thumb_id = self.create_polygon(points, smooth=True, fill=color, outline=color)
+        else:
+            self.coords(self._thumb_id, *points)
+            self.itemconfigure(self._thumb_id, fill=color, outline=color)
+
+    def _on_enter(self, _event=None) -> None:
+        self._hovered = True
+        self.configure(cursor="hand2")
+        self._redraw()
+
+    def _on_leave(self, _event=None) -> None:
+        self._hovered = False
+        self.configure(cursor="arrow")
+        self._redraw()
+
+    def _on_press(self, event) -> None:
+        if self._thumb_id is None:
+            return
+        if self._thumb_top <= event.y <= self._thumb_bottom:
+            self._drag_offset = event.y - self._thumb_top
+        else:
+            direction = -1 if event.y < self._thumb_top else 1
+            self._command("scroll", direction, "pages")
+
+    def _on_drag(self, event) -> None:
+        if self._drag_offset is None:
+            return
+        height = max(1, self.winfo_height())
+        thumb_height = self._thumb_bottom - self._thumb_top
+        travel = max(1, height - thumb_height)
+        top = max(0, min(travel, event.y - self._drag_offset))
+        self._command("moveto", top / travel)

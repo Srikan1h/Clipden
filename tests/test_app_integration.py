@@ -26,6 +26,7 @@ def test_app_startup_search_filter_and_shutdown(tmp_path):
 
     root = tk.Tk()
     root.withdraw()
+    root.clipboard_get = lambda: ""
     app = ClipDenApp(root, database=db)
     _pump_events(root)
 
@@ -135,6 +136,90 @@ def test_filter_dropdown_popup_position_selection_and_dismissal():
     root.update()
     assert dropdown._popup is None
     root.destroy()
+
+
+def test_borderless_snippet_rows_preserve_hover_and_selection(tmp_path):
+    db = DatabaseService(db_path=str(tmp_path / "rows.db"))
+    db.create_snippet(title="First", content="First preview", source="manual")
+    db.create_snippet(title="Second", content="Second preview", source="manual")
+    long_title = "A title that should be shortened to fit the available sidebar row width"
+    db.create_snippet(
+        title=long_title,
+        content="A preview with many words that must wrap into two lines and then truncate cleanly.",
+        source="manual",
+    )
+    root = tk.Tk()
+    root.withdraw()
+    app = ClipDenApp(root, database=db)
+    _pump_events(root)
+
+    rows_by_title = {snippet["title"]: snippet for snippet in app.snippets}
+    first, second = rows_by_title["First"], rows_by_title["Second"]
+    first_row = app._row_widgets[first["id"]]["card"]
+    second_row = app._row_widgets[second["id"]]["card"]
+    assert first_row._bg_color == "#1C1F26"
+    assert first_row._border_color == "#1C1F26"
+    assert int(first_row.cget("height")) == 86
+    assert app._row_widgets[first["id"]]["card"].pack_info()["pady"] == (0, 5)
+    long_snippet = rows_by_title[long_title]
+    long_row = app._row_widgets[long_snippet["id"]]
+    app._layout_snippet_row(long_snippet["id"], 120)
+    assert long_row["title_label"].cget("text").endswith("…")
+    assert len(long_row["preview_label"].cget("text").splitlines()) <= 2
+    assert long_row["preview_label"].cget("text").endswith("…")
+
+    app._select_snippet(first)
+    app._on_row_focus(first["id"], True)
+    assert first_row._border_color == "#858A96"
+    app._on_row_focus(first["id"], False)
+    assert first_row._border_color == "#1C1F26"
+    app._on_row_hover(second["id"], True)
+    assert first_row._bg_color == "#242832"
+    assert second_row._bg_color == "#242832"
+    app._hovered_snippet_ids.discard(second["id"])
+    app._refresh_row_style(second["id"])
+    assert first_row._bg_color == "#242832"
+    assert first_row._border_color == "#1C1F26"
+    assert second_row._bg_color == "#1C1F26"
+
+    app.on_closing()
+
+
+def test_minimal_scrollbar_has_rounded_thumb_and_drag_support():
+    from clipden.ui.widgets import MinimalScrollbar
+
+    root = tk.Tk()
+    root.geometry("160x180+30+30")
+    commands = []
+    scrollbar = MinimalScrollbar(root, command=lambda *args: commands.append(args))
+    scrollbar.pack(fill=tk.Y)
+    root.update()
+    scrollbar.set("0.0", "0.25")
+    root.update()
+    assert int(scrollbar.cget("width")) == 5
+    assert scrollbar._thumb_id is not None
+    scrollbar._on_press(SimpleNamespace(y=scrollbar._thumb_top + 1))
+    scrollbar._on_drag(SimpleNamespace(y=scrollbar._thumb_top + 20))
+    assert commands and commands[-1][0] == "moveto"
+    scrollbar._on_press(SimpleNamespace(y=scrollbar._thumb_bottom + 2))
+    assert commands[-1] == ("scroll", 1, "pages")
+    root.destroy()
+
+
+def test_sidebar_mousewheel_supports_linux_and_touchpad_deltas():
+    calls = []
+
+    class ScrollCanvas:
+        def yview_scroll(self, amount, unit):
+            calls.append((amount, unit))
+
+    app = SimpleNamespace(list_canvas=ScrollCanvas())
+    ClipDenApp._on_mousewheel(app, SimpleNamespace(num=4, delta=0))
+    ClipDenApp._on_mousewheel(app, SimpleNamespace(num=5, delta=0))
+    ClipDenApp._on_mousewheel(app, SimpleNamespace(num="??", delta=120))
+    ClipDenApp._on_mousewheel(app, SimpleNamespace(num="??", delta=-120))
+    ClipDenApp._on_mousewheel(app, SimpleNamespace(num="??", delta=1))
+    assert calls == [(-1, "units"), (1, "units"), (-1, "units"), (1, "units"), (-1, "units")]
 
 
 def test_clipboard_monitor_persists_and_drains_on_stop(tmp_path):

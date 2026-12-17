@@ -6,7 +6,7 @@ Dark-first Linux clipboard manager with local SQLite persistence.
 import queue
 import threading
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, font as tkfont
 from typing import Any, Callable, Dict, List, Optional
 
 from clipden.clipboard_monitor import ClipboardMonitor
@@ -14,8 +14,8 @@ from clipden.database import db_service
 from clipden.ui.settings_dialog import SettingsDialog
 from clipden.ui.snippet_dialog import SnippetDialog
 from clipden.ui.styles import COLORS, FONTS, apply_styles
-from clipden.ui.widgets import RoundedButton, RoundedDropdown, RoundedFrame
-from clipden.utils import format_timestamp, get_content_preview
+from clipden.ui.widgets import MinimalScrollbar, RoundedButton, RoundedDropdown, RoundedFrame
+from clipden.utils import format_relative_timestamp, format_timestamp, get_snippet_preview
 
 _SEARCH_PLACEHOLDER = "Search snippets..."
 
@@ -138,6 +138,8 @@ class ClipDenApp:
         self.snippets: List[Dict[str, Any]] = []
         self.selected_snippet: Optional[Dict[str, Any]] = None
         self._row_widgets: Dict[str, Dict[str, Any]] = {}
+        self._hovered_snippet_ids = set()
+        self._focused_snippet_id: Optional[str] = None
         self._placeholder_active = True
         self._search_debounce_timer: Optional[threading.Timer] = None
         self._clear_msg_id: Optional[str] = None
@@ -401,15 +403,15 @@ class ClipDenApp:
             highlightthickness=0,
             bd=0,
         )
-        list_scroll = ttk.Scrollbar(
+        self.list_scroll = MinimalScrollbar(
             list_container,
-            orient=tk.VERTICAL,
-            style="Dark.Vertical.TScrollbar",
             command=self.list_canvas.yview,
+            parent_bg=COLORS["bg_panel"],
+            width=5,
         )
-        self.list_canvas.configure(yscrollcommand=list_scroll.set)
+        self.list_canvas.configure(yscrollcommand=self.list_scroll.set)
 
-        list_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.list_scroll.pack(side=tk.RIGHT, fill=tk.Y, padx=(6, 0))
         self.list_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         self.list_inner = tk.Frame(self.list_canvas, bg=COLORS["bg_panel"])
@@ -427,6 +429,7 @@ class ClipDenApp:
         )
         self.list_canvas.bind_all("<Button-4>", self._on_mousewheel)
         self.list_canvas.bind_all("<Button-5>", self._on_mousewheel)
+        self.list_canvas.bind_all("<MouseWheel>", self._on_mousewheel)
 
         # Right panel: rounded detail panel
         right_panel = RoundedFrame(
@@ -695,9 +698,14 @@ class ClipDenApp:
 
     def _on_mousewheel(self, event) -> None:
         if event.num == 4:
-            self.list_canvas.yview_scroll(-3, "units")
+            self.list_canvas.yview_scroll(-1, "units")
         elif event.num == 5:
-            self.list_canvas.yview_scroll(3, "units")
+            self.list_canvas.yview_scroll(1, "units")
+        elif event.delta:
+            units = -int(event.delta / 120)
+            if units == 0:
+                units = -1 if event.delta > 0 else 1
+            self.list_canvas.yview_scroll(units, "units")
 
     def _on_ctrl_c(self, _=None):
         focused = self.root.focus_get()
@@ -809,6 +817,8 @@ class ClipDenApp:
         for child in self.list_inner.winfo_children():
             child.destroy()
         self._row_widgets.clear()
+        self._hovered_snippet_ids.clear()
+        self._focused_snippet_id = None
 
         self.count_lbl.config(text=f"{len(items)} snippet{'s' if len(items) != 1 else ''}")
 
@@ -848,20 +858,22 @@ class ClipDenApp:
         ui_font = FONTS["ui"]
         s_id = snippet["id"]
         title = snippet.get("title") or "Untitled"
-        preview = get_content_preview(snippet.get("content", ""), max_chars=68)
-        source = (snippet.get("source") or "clipboard").capitalize()
-        ts = format_timestamp(snippet.get("created_at", ""))
+        source_key = (snippet.get("source") or "clipboard").lower()
+        source = source_key.capitalize()
+        preview = get_snippet_preview(title, snippet.get("content", ""), source_key)
+        ts = format_relative_timestamp(snippet.get("created_at", ""))
 
         card = RoundedFrame(
             self.list_inner,
-            radius=10,
+            radius=8,
             bg_color=COLORS["bg_panel"],
-            border_color=COLORS["border"],
+            border_color=COLORS["bg_panel"],
             parent_bg=COLORS["bg_panel"],
             padding=10,
-            height=78,
+            height=86 if preview else 54,
+            takefocus=1,
         )
-        card.pack(fill=tk.X, pady=(0, 6))
+        card.pack(fill=tk.X, pady=(0, 5))
         card.config(cursor="hand2")
 
         title_lbl = tk.Label(
@@ -872,57 +884,206 @@ class ClipDenApp:
             bg=COLORS["bg_panel"],
             anchor=tk.W,
         )
-        title_lbl.pack(fill=tk.X)
+        title_lbl.pack(fill=tk.X, pady=(0, 2))
 
-        preview_lbl = tk.Label(
-            card.inner,
-            text=preview,
-            font=(ui_font, 9),
-            fg=COLORS["text_secondary"],
-            bg=COLORS["bg_panel"],
-            anchor=tk.W,
-        )
-        preview_lbl.pack(fill=tk.X, pady=(2, 4))
+        preview_lbl = None
+        if preview:
+            preview_lbl = tk.Label(
+                card.inner,
+                text=preview,
+                font=(ui_font, 9),
+                fg=COLORS["text_secondary"],
+                bg=COLORS["bg_panel"],
+                anchor=tk.NW,
+                justify=tk.LEFT,
+            )
+            preview_lbl.pack(fill=tk.X, pady=(0, 4))
 
-        meta_lbl = tk.Label(
-            card.inner,
-            text=f"{source}  •  {ts}",
+        meta_row = tk.Frame(card.inner, bg=COLORS["bg_panel"])
+        meta_row.pack(fill=tk.X)
+        source_lbl = tk.Label(
+            meta_row,
+            text=source,
             font=(ui_font, 8),
             fg=COLORS["text_muted"],
             bg=COLORS["bg_panel"],
             anchor=tk.W,
         )
-        meta_lbl.pack(fill=tk.X)
+        source_lbl.pack(side=tk.LEFT)
+        timestamp_lbl = tk.Label(
+            meta_row,
+            text=ts,
+            font=(ui_font, 8),
+            fg=COLORS["text_muted"],
+            bg=COLORS["bg_panel"],
+            anchor=tk.E,
+        )
+        timestamp_lbl.pack(side=tk.RIGHT)
+
+        labels = (title_lbl, source_lbl, timestamp_lbl, meta_row)
+        if preview_lbl is not None:
+            labels += (preview_lbl,)
+        members = (card, card.inner) + labels
+        title_font = tkfont.Font(root=self.root, font=(ui_font, 10, "bold"))
+        preview_font = tkfont.Font(root=self.root, font=(ui_font, 9))
 
         self._row_widgets[s_id] = {
             "card": card,
-            "labels": (title_lbl, preview_lbl, meta_lbl),
+            "labels": labels,
+            "title_label": title_lbl,
+            "preview_label": preview_lbl,
+            "members": members,
+            "title": title,
+            "preview": preview,
+            "title_font": title_font,
+            "preview_font": preview_font,
         }
 
-        for widget in (card, card.inner, title_lbl, preview_lbl, meta_lbl):
+        for widget in members:
             widget.bind("<Button-1>", lambda _, s=snippet: self._select_snippet(s))
             widget.bind("<Enter>", lambda _, sid=s_id: self._on_row_hover(sid, True))
             widget.bind("<Leave>", lambda _, sid=s_id: self._on_row_hover(sid, False))
+        card.inner.bind(
+            "<Configure>", lambda event, sid=s_id: self._layout_snippet_row(sid, event.width)
+        )
+        card.bind("<FocusIn>", lambda _event, sid=s_id: self._on_row_focus(sid, True))
+        card.bind("<FocusOut>", lambda _event, sid=s_id: self._on_row_focus(sid, False))
+        card.bind("<Return>", lambda _event, s=snippet: self._select_snippet(s))
+        card.bind("<space>", lambda _event, s=snippet: self._select_snippet(s))
+        card.bind("<Up>", lambda _event, sid=s_id: self._focus_adjacent_snippet(sid, -1))
+        card.bind("<Down>", lambda _event, sid=s_id: self._focus_adjacent_snippet(sid, 1))
+        self._layout_snippet_row(s_id, max(1, card.inner.winfo_width()))
+
+    @staticmethod
+    def _truncate_to_width(text: str, font: tkfont.Font, width: int) -> str:
+        if width <= 0:
+            return ""
+        if font.measure(text) <= width:
+            return text
+        suffix = "…"
+        low, high = 0, len(text)
+        while low < high:
+            middle = (low + high + 1) // 2
+            if font.measure(text[:middle].rstrip() + suffix) <= width:
+                low = middle
+            else:
+                high = middle - 1
+        return text[:low].rstrip() + suffix
+
+    def _wrap_preview_to_width(self, text: str, font: tkfont.Font, width: int) -> str:
+        words = (text or "").split()
+        if not words or width <= 0:
+            return ""
+        lines: List[str] = []
+        current = ""
+        truncated = False
+        for word in words:
+            candidate = f"{current} {word}".strip()
+            if font.measure(candidate) <= width:
+                current = candidate
+                continue
+            if current:
+                if len(lines) == 1:
+                    lines.append(current)
+                    truncated = True
+                    break
+                lines.append(current)
+                current = word
+                continue
+            clipped = self._truncate_to_width(word, font, width)
+            lines.append(clipped)
+            truncated = clipped != word
+            if truncated:
+                break
+            current = ""
+
+        if current and len(lines) < 2:
+            lines.append(current)
+        elif current:
+            truncated = True
+
+        if not lines:
+            return ""
+        if truncated:
+            last = lines[-1]
+            if not last.endswith("…"):
+                last = self._truncate_to_width(last + "…", font, width)
+                lines[-1] = last
+        return "\n".join(lines[:2])
+
+    def _layout_snippet_row(self, s_id: str, width: int) -> None:
+        widgets = self._row_widgets.get(s_id)
+        if not widgets or width < 24:
+            return
+        text_width = max(1, width)
+        widgets["title_label"].configure(
+            text=self._truncate_to_width(widgets["title"], widgets["title_font"], text_width)
+        )
+        if widgets["preview_label"] is not None:
+            widgets["preview_label"].configure(
+                text=self._wrap_preview_to_width(
+                    widgets["preview"], widgets["preview_font"], text_width
+                ),
+                wraplength=text_width,
+            )
+
+    def _on_row_focus(self, s_id: str, focused: bool) -> None:
+        if focused:
+            self._focused_snippet_id = s_id
+        elif self._focused_snippet_id == s_id:
+            self._focused_snippet_id = None
+        self._refresh_row_style(s_id)
+
+    def _focus_adjacent_snippet(self, s_id: str, direction: int):
+        ids = [snippet["id"] for snippet in self.snippets if snippet["id"] in self._row_widgets]
+        try:
+            next_id = ids[max(0, min(len(ids) - 1, ids.index(s_id) + direction))]
+            self._row_widgets[next_id]["card"].focus_set()
+        except (ValueError, IndexError):
+            pass
+        return "break"
 
     def _on_row_hover(self, s_id: str, entering: bool) -> None:
-        if self.selected_snippet and self.selected_snippet.get("id") == s_id:
-            return
+        if entering:
+            self._hovered_snippet_ids.add(s_id)
+            self._refresh_row_style(s_id)
+        elif s_id in self._row_widgets:
+            self.root.after_idle(lambda sid=s_id: self._sync_row_hover(sid))
+
+    def _sync_row_hover(self, s_id: str) -> None:
         widgets = self._row_widgets.get(s_id)
         if not widgets:
             return
-        bg = COLORS["bg_elevated"] if entering else COLORS["bg_panel"]
-        widgets["card"].set_colors(bg_color=bg)
+        pointer_widget = self.root.winfo_containing(
+            self.root.winfo_pointerx(), self.root.winfo_pointery()
+        )
+        inside = False
+        while pointer_widget is not None:
+            if pointer_widget in widgets["members"]:
+                inside = True
+                break
+            pointer_widget = getattr(pointer_widget, "master", None)
+        if inside:
+            self._hovered_snippet_ids.add(s_id)
+        else:
+            self._hovered_snippet_ids.discard(s_id)
+        self._refresh_row_style(s_id)
+
+    def _refresh_row_style(self, s_id: str) -> None:
+        widgets = self._row_widgets.get(s_id)
+        if not widgets:
+            return
+        selected_id = self.selected_snippet.get("id") if self.selected_snippet else None
+        active = s_id == selected_id or s_id in self._hovered_snippet_ids
+        bg = COLORS["bg_elevated"] if active else COLORS["bg_panel"]
+        border = COLORS["text_muted"] if s_id == self._focused_snippet_id else COLORS["bg_panel"]
+        widgets["card"].set_colors(bg_color=bg, border_color=border)
         for lbl in widgets["labels"]:
-            lbl.config(bg=bg)
+            lbl.configure(bg=bg)
 
     def _update_row_selection_styles(self, selected_id: Optional[str]) -> None:
-        for s_id, widgets in self._row_widgets.items():
-            is_selected = s_id == selected_id
-            bg = COLORS["selected_bg"] if is_selected else COLORS["bg_panel"]
-            border = COLORS["accent"] if is_selected else COLORS["border"]
-            widgets["card"].set_colors(bg_color=bg, border_color=border)
-            for lbl in widgets["labels"]:
-                lbl.config(bg=bg)
+        for s_id in self._row_widgets:
+            self._refresh_row_style(s_id)
 
     def _select_snippet(self, snippet: Dict[str, Any]) -> None:
         self.selected_snippet = snippet
