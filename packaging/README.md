@@ -1,105 +1,34 @@
-# Packaging & Debian Distribution Guide for ClipDen
+# Debian package maintenance
 
-This guide explains how to build and install the official Debian package (`.deb`) for ClipDen.
+The end-user installation steps are in the root [README](../README.md). This document covers package construction and verification.
 
----
+## Package layout
 
-## 1. Package Overview
+The `amd64` package installs the self-contained PyInstaller application at `/opt/clipden`, a command wrapper at `/usr/bin/clipden`, the desktop entry at `/usr/share/applications/clipden.desktop`, and SVG/PNG icons in the hicolor icon theme. The bundled `assets/fonts/BitcountGridDouble-Regular.ttf` is included in the application payload.
 
-- **Package file:** `dist/packages/ClipDen_1.0.0_amd64.deb`
-- **Target OS:** Ubuntu / Debian 64-bit (`amd64`)
-- **Installation Directory:** `/opt/clipden/`
-- **System Command Wrapper:** `/usr/bin/clipden`
-- **Desktop Entry:** `/usr/share/applications/clipden.desktop`
-- **Application Icon:**
-  - Scalable vector: `/usr/share/icons/hicolor/scalable/apps/clipden.svg`
-  - 128x128 bitmap: `/usr/share/icons/hicolor/128x128/apps/clipden.png`
+The version is read from `clipden/__init__.py` and synchronized into Debian metadata and the filename `ClipDen_<version>_amd64.deb`. Runtime dependencies are `libc6 (>= 2.34)` and `wl-clipboard`; Python packages, Tcl/Tk resources, SQLite and application assets are bundled. The `wl-clipboard` dependency is declared because the application uses `wl-paste`/`wl-copy` where available; its code falls back to `pyperclip` when those tools are unavailable.
 
----
+Package removal only removes package-owned system files. It does not run any command that deletes user files. The SQLite database remains at `~/.local/share/clipden/clipden.db` (or under `$XDG_DATA_HOME`) after removal or purge.
 
-## 2. Local Storage & User Configuration
+## Build
 
-- **No cloud accounts or secrets:** ClipDen runs completely offline using local SQLite storage (`~/.local/share/clipden/clipden.db`). Development `.env` files are excluded from the package payload.
-- **User-specific configuration:** The installed application discovers optional user settings from:
-  1. `~/.config/clipden/config.env` (user-specific config directory)
-  2. Environment variables (`CLIPDEN_DB_PATH`, `CLIPBOARD_POLL_INTERVAL`)
-- `/opt/clipden/` remains strictly immutable and read-only.
-
----
-
-## 3. How to Build the Debian Package
-
-### Prerequisites
-
-Ensure required build tools are installed:
+On an amd64 Debian/Ubuntu build host, install the source-build prerequisites and set up the project environment:
 
 ```bash
-sudo apt update
-sudo apt install -y python3 python3-venv binutils dpkg-dev
-```
-
-### Build Execution
-
-Run the automated build script:
-
-```bash
+sudo apt install python3 python3-venv python3-tk binutils dpkg-dev
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e . pyinstaller
 ./scripts/build_deb.sh
 ```
 
-The script will:
-1. Bundle ClipDen, Tkinter/Tcl resources, and dependencies using PyInstaller in `onedir` mode.
-2. Structure the Debian filesystem hierarchy under `build/deb_staging`.
-3. Strip any sensitive `.env` files.
-4. Calculate `Installed-Size` and bundle control metadata with post-install/post-remove hooks.
-5. Generate `dist/packages/ClipDen_1.0.0_amd64.deb`.
+The build script uses temporary directories for PyInstaller and Debian staging, leaving the shared `build/` tree alone. The resulting package is written to `dist/packages/`. It does not publish a GitHub Release; attach the built `.deb` to a release only as a separately authorized release action.
 
----
-
-## 4. How to Install & Run
-
-### Installation
+## Inspect the package
 
 ```bash
-sudo dpkg -i dist/packages/ClipDen_1.0.0_amd64.deb
+dpkg-deb --info dist/packages/ClipDen_*_amd64.deb
+dpkg-deb --contents dist/packages/ClipDen_*_amd64.deb
 ```
 
-If any system dependencies (such as `wl-clipboard`) are missing, resolve them with:
-
-```bash
-sudo apt-get install -f
-```
-
-### Launching ClipDen
-
-Users can launch ClipDen either:
-- Directly from the **Ubuntu Application Menu / Dash** (search for `ClipDen`).
-- Or from any terminal by typing:
-  ```bash
-  clipden
-  ```
-
----
-
-## 5. How to Upgrade & Uninstall
-
-### Upgrading
-
-To install a newer version over an existing installation:
-
-```bash
-sudo dpkg -i dist/packages/ClipDen_1.0.0_amd64.deb
-```
-
-### Uninstallation
-
-To remove ClipDen:
-
-```bash
-sudo dpkg -r clipden
-```
-
-To purge all package configuration files:
-
-```bash
-sudo dpkg -P clipden
-```
+For an installation test, use a disposable Debian/Ubuntu system or VM. Do not use `dpkg -i` on a developer's workstation solely to validate the package.
