@@ -30,6 +30,25 @@ def test_app_startup_search_filter_and_shutdown(tmp_path):
     app = ClipDenApp(root, database=db)
     _pump_events(root)
 
+    from clipden.ui.widgets import MinimalScrollbar
+    assert isinstance(app.list_scroll, MinimalScrollbar)
+    assert isinstance(app.content_scroll, MinimalScrollbar)
+    assert int(app.list_scroll.cget("width")) == int(app.content_scroll.cget("width")) == 5
+    app.content_view.config(state=tk.NORMAL)
+    app.content_view.insert("1.0", "Long description line.\n" * 100)
+    app.content_view.config(state=tk.DISABLED)
+    _pump_events(root, iterations=2, delay=0)
+    assert app.content_view.yview()[1] < 1.0
+    routed_scrolls = []
+    app.content_view.yview_scroll = lambda *args: routed_scrolls.append(args)
+    app._on_mousewheel(SimpleNamespace(num=5, delta=0, widget=app.content_view))
+    assert routed_scrolls == [(1, "units")]
+    assert app._on_content_key(SimpleNamespace(keysym="Down")) == "break"
+    assert routed_scrolls[-1] == (1, "units")
+    app.content_scroll._command("moveto", 1.0)
+    assert app.content_view.yview()[1] == 1.0
+    app._clear_detail_view()
+
     assert "Monitoring active" in app.monitoring_footer_lbl.cget("text")
     assert len(app._row_widgets) == 2
     assert all(
@@ -145,7 +164,7 @@ def test_borderless_snippet_rows_preserve_hover_and_selection(tmp_path):
     long_title = "A title that should be shortened to fit the available sidebar row width"
     db.create_snippet(
         title=long_title,
-        content="A preview with many words that must wrap into two lines and then truncate cleanly.",
+        content="A preview with many words that must wrap into two lines and then truncate cleanly. More words beyond two lines.",
         source="manual",
     )
     root = tk.Tk()
@@ -159,14 +178,19 @@ def test_borderless_snippet_rows_preserve_hover_and_selection(tmp_path):
     second_row = app._row_widgets[second["id"]]["card"]
     assert first_row._bg_color == "#1C1F26"
     assert first_row._border_color == "#1C1F26"
-    assert int(first_row.cget("height")) == 86
     assert app._row_widgets[first["id"]]["card"].pack_info()["pady"] == (0, 5)
     long_snippet = rows_by_title[long_title]
     long_row = app._row_widgets[long_snippet["id"]]
-    app._layout_snippet_row(long_snippet["id"], 120)
+    root.update_idletasks()
+    app._layout_snippet_row(long_snippet["id"], 60)
+    root.update_idletasks()
+    app._fit_snippet_row(long_snippet["id"])
     assert long_row["title_label"].cget("text").endswith("…")
-    assert len(long_row["preview_label"].cget("text").splitlines()) <= 2
-    assert long_row["preview_label"].cget("text").endswith("…")
+    wrapped = app._wrap_preview_to_width(long_row["preview"], long_row["preview_font"], 60)
+    assert len(wrapped.splitlines()) <= 2
+    assert wrapped.endswith("…")
+    assert int(long_row["card"].cget("height")) > 20
+    assert int(long_row["card"].cget("height")) >= long_row["card"].inner.winfo_reqheight() + 20
 
     app._select_snippet(first)
     app._on_row_focus(first["id"], True)
@@ -213,7 +237,8 @@ def test_sidebar_mousewheel_supports_linux_and_touchpad_deltas():
         def yview_scroll(self, amount, unit):
             calls.append((amount, unit))
 
-    app = SimpleNamespace(list_canvas=ScrollCanvas())
+    canvas = ScrollCanvas()
+    app = SimpleNamespace(list_canvas=canvas, _wheel_target=lambda _event: canvas)
     ClipDenApp._on_mousewheel(app, SimpleNamespace(num=4, delta=0))
     ClipDenApp._on_mousewheel(app, SimpleNamespace(num=5, delta=0))
     ClipDenApp._on_mousewheel(app, SimpleNamespace(num="??", delta=120))

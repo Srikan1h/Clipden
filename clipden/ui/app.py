@@ -533,10 +533,11 @@ class ClipDenApp:
         )
         content_frame.pack(fill=tk.BOTH, expand=True)
 
-        content_scroll = ttk.Scrollbar(
+        self.content_scroll = MinimalScrollbar(
             content_frame.inner,
-            orient=tk.VERTICAL,
-            style="Dark.Vertical.TScrollbar",
+            command=self._scroll_content,
+            parent_bg=COLORS["bg_main"],
+            width=5,
         )
         self.content_view = tk.Text(
             content_frame.inner,
@@ -550,15 +551,15 @@ class ClipDenApp:
             relief=tk.FLAT,
             bd=0,
             highlightthickness=0,
-            yscrollcommand=content_scroll.set,
+            yscrollcommand=self.content_scroll.set,
             padx=8,
             pady=8,
         )
-        content_scroll.config(command=self.content_view.yview)
-
-        content_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.content_scroll.pack(side=tk.RIGHT, fill=tk.Y, padx=(6, 0))
         self.content_view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.content_view.config(state=tk.DISABLED)
+        for sequence in ("<Prior>", "<Next>", "<Up>", "<Down>", "<Home>", "<End>"):
+            self.content_view.bind(sequence, self._on_content_key)
 
     def _build_footer(self) -> None:
         ui_font = FONTS["ui"]
@@ -697,15 +698,51 @@ class ClipDenApp:
         self._search_debounce_timer.start()
 
     def _on_mousewheel(self, event) -> None:
+        target = self._wheel_target(event)
         if event.num == 4:
-            self.list_canvas.yview_scroll(-1, "units")
+            target.yview_scroll(-1, "units")
         elif event.num == 5:
-            self.list_canvas.yview_scroll(1, "units")
+            target.yview_scroll(1, "units")
         elif event.delta:
             units = -int(event.delta / 120)
             if units == 0:
                 units = -1 if event.delta > 0 else 1
-            self.list_canvas.yview_scroll(units, "units")
+            target.yview_scroll(units, "units")
+
+    def _wheel_target(self, event):
+        widget = getattr(event, "widget", None)
+        pointer = self.root.winfo_containing(
+            self.root.winfo_pointerx(), self.root.winfo_pointery()
+        )
+        for candidate in (widget, pointer):
+            while candidate is not None:
+                if candidate is self.content_view or candidate is self.content_scroll:
+                    return self.content_view
+                if candidate is self.list_canvas or candidate is self.list_scroll:
+                    return self.list_canvas
+                candidate = getattr(candidate, "master", None)
+        return self.list_canvas
+
+    def _scroll_content(self, *args) -> None:
+        self.content_view.yview(*args)
+
+    def _on_content_key(self, event):
+        moves = {
+            "Prior": (-1, "pages"),
+            "Next": (1, "pages"),
+            "Up": (-1, "units"),
+            "Down": (1, "units"),
+            "Home": ("moveto", 0),
+            "End": ("moveto", 1),
+        }
+        move = moves.get(event.keysym)
+        if not move:
+            return None
+        if move[0] == "moveto":
+            self.content_view.yview_moveto(move[1])
+        else:
+            self.content_view.yview_scroll(*move)
+        return "break"
 
     def _on_ctrl_c(self, _=None):
         focused = self.root.focus_get()
@@ -870,7 +907,7 @@ class ClipDenApp:
             border_color=COLORS["bg_panel"],
             parent_bg=COLORS["bg_panel"],
             padding=10,
-            height=86 if preview else 54,
+            height=1,
             takefocus=1,
         )
         card.pack(fill=tk.X, pady=(0, 5))
@@ -926,17 +963,25 @@ class ClipDenApp:
         members = (card, card.inner) + labels
         title_font = tkfont.Font(root=self.root, font=(ui_font, 10, "bold"))
         preview_font = tkfont.Font(root=self.root, font=(ui_font, 9))
+        meta_font = tkfont.Font(root=self.root, font=(ui_font, 8))
 
         self._row_widgets[s_id] = {
             "card": card,
             "labels": labels,
             "title_label": title_lbl,
             "preview_label": preview_lbl,
+            "meta_row": meta_row,
+            "timestamp_label": timestamp_lbl,
             "members": members,
             "title": title,
             "preview": preview,
             "title_font": title_font,
             "preview_font": preview_font,
+            "meta_font": meta_font,
+            "source": source,
+            "timestamp": ts,
+            "height_job": None,
+            "assigned_height": None,
         }
 
         for widget in members:
@@ -1019,6 +1064,13 @@ class ClipDenApp:
         widgets["title_label"].configure(
             text=self._truncate_to_width(widgets["title"], widgets["title_font"], text_width)
         )
+        source_width = widgets["meta_font"].measure(widgets["source"])
+        timestamp_width = max(0, text_width - source_width - 12)
+        widgets["timestamp_label"].configure(
+            text=self._truncate_to_width(
+                widgets["timestamp"], widgets["meta_font"], timestamp_width
+            )
+        )
         if widgets["preview_label"] is not None:
             widgets["preview_label"].configure(
                 text=self._wrap_preview_to_width(
@@ -1026,6 +1078,27 @@ class ClipDenApp:
                 ),
                 wraplength=text_width,
             )
+        if widgets["height_job"] is not None:
+            self.root.after_cancel(widgets["height_job"])
+        widgets["height_job"] = self.root.after_idle(
+            lambda sid=s_id: self._fit_snippet_row(sid)
+        )
+
+    def _fit_snippet_row(self, s_id: str) -> None:
+        widgets = self._row_widgets.get(s_id)
+        if not widgets:
+            return
+        widgets["height_job"] = None
+        # Measure the actual rendered labels after Tk has applied wrapping and fonts.
+        labels = [widgets["title_label"]]
+        if widgets["preview_label"] is not None:
+            labels.append(widgets["preview_label"])
+        labels.append(widgets["meta_row"])
+        spacing = 2 + (4 if widgets["preview_label"] is not None else 0)
+        height = 20 + spacing + sum(label.winfo_reqheight() for label in labels)
+        if height != widgets["assigned_height"]:
+            widgets["assigned_height"] = height
+            widgets["card"].configure(height=height)
 
     def _on_row_focus(self, s_id: str, focused: bool) -> None:
         if focused:
