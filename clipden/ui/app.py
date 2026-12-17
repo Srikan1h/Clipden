@@ -31,6 +31,7 @@ class ClipDenApp:
         # Thread-safe UI dispatch queue
         self.ui_queue: queue.Queue = queue.Queue()
         self._is_shutting_down = False
+        self._ui_queue_after_id: Optional[str] = None
         self._schedule_ui_queue_processor()
 
         # Setup styling
@@ -105,7 +106,7 @@ class ClipDenApp:
                 self._cached_clipboard_text = None
 
         if not self._is_shutting_down:
-            self.root.after(40, self._schedule_ui_queue_processor)
+            self._ui_queue_after_id = self.root.after(40, self._schedule_ui_queue_processor)
 
     def dispatch_to_ui(self, func: Callable[[], None]) -> None:
         """Enqueue a callable to be executed safely on the Tkinter main thread."""
@@ -655,6 +656,13 @@ class ClipDenApp:
             except Exception:
                 pass
             self._search_debounce_timer = None
+
+        if self._ui_queue_after_id:
+            try:
+                self.root.after_cancel(self._ui_queue_after_id)
+            except Exception:
+                pass
+            self._ui_queue_after_id = None
 
         if self._clear_msg_id:
             try:
