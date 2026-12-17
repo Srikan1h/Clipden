@@ -13,7 +13,7 @@ When a packaged release is available:
 3. Click **Install** in Ubuntu Software or App Center.
 4. Open **ClipDen** from the Applications menu.
 
-The Debian package includes the application, its Python runtime, Tk resources, bundled Bitcount Grid Double font and application assets. The amd64 package targets Ubuntu 22.04 or later; Ubuntu's package installer resolves the declared system dependencies, including `wl-clipboard`. No Python, pip, virtual environment or manual SQLite setup is needed to use an installed package.
+The Debian package includes the application, its Python runtime, Tk resources, bundled Bitcount Grid Double font and application assets. The current `.deb` targets recent Ubuntu x86-64 environments and has been verified on Ubuntu 26.04 LTS. Compatibility with older Ubuntu releases has not been verified and is not claimed. Ubuntu's package installer resolves the declared system dependencies, including `wl-clipboard`. No Python, pip, virtual environment or manual SQLite setup is needed to use an installed package.
 
 > Packaged releases have not been published yet. Until one is available, ClipDen can be run from a developer checkout using the steps below.
 
