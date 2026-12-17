@@ -18,6 +18,121 @@ def _pump_events(root: tk.Tk, iterations: int = 8, delay: float = 0.02) -> None:
         time.sleep(delay)
 
 
+def _pump_until(root: tk.Tk, predicate, timeout: float = 3.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        root.update()
+        if predicate():
+            return True
+        time.sleep(0.02)
+    root.update()
+    return predicate()
+
+
+def test_sidebar_canvas_rows_bootstrap_and_survive_refresh(tmp_path, monkeypatch):
+    from clipden.ui import app as app_module
+
+    db = DatabaseService(db_path=str(tmp_path / "sidebar-render.db"))
+    for index in range(8):
+        content = "Short content" if index % 2 else "Long content line.\n" * 8
+        db.create_snippet(
+            title=f"Fixture {index}",
+            content=content,
+            source="manual" if index % 2 else "clipboard",
+        )
+
+    root = tk.Tk()
+    root.clipboard_get = lambda: ""
+    app = ClipDenApp(root, database=db)
+    root.deiconify()
+    try:
+        assert _pump_until(root, lambda: len(app._row_widgets) == 8)
+
+        def assert_rows_are_mapped():
+            root.update_idletasks()
+            assert len(app._row_widgets) == len(app.snippets)
+            for row in app._row_widgets.values():
+                card = row["card"]
+                assert card.winfo_ismapped()
+                assert card.winfo_height() > 20
+                assert card.inner.winfo_width() > 20
+                assert row["assigned_height"] == card.winfo_height()
+            bounds = app.list_canvas.bbox("all")
+            assert bounds is not None
+            assert bounds[3] > 0
+
+        assert_rows_are_mapped()
+        assert app.list_canvas.bbox("all")[3] > app.list_canvas.winfo_height()
+        app._select_snippet(app.snippets[0])
+        assert app.detail_title.cget("text") == app.snippets[0]["title"]
+
+        app.refresh_snippets()
+        assert _pump_until(root, lambda: len(app._row_widgets) == 8)
+        assert_rows_are_mapped()
+
+        # Exercise the real manual-save callback path without opening a dialog.
+        class FakeSnippetDialog:
+            def __init__(self, parent, title_text, on_save, **_kwargs):
+                on_save("Manual created", "Created through the manual callback")
+
+        monkeypatch.setattr(app_module, "SnippetDialog", FakeSnippetDialog)
+        app.open_new_snippet_dialog()
+        assert _pump_until(root, lambda: any(
+            snippet["title"] == "Manual created" for snippet in app.snippets
+        ))
+        assert_rows_are_mapped()
+
+        # Exercise clipboard queue -> SQLite -> UI callback -> refresh.
+        app.monitor._handle_new_clipboard_text("Captured through clipboard pipeline")
+        assert _pump_until(
+            root,
+            lambda: any(
+                snippet["content"] == "Captured through clipboard pipeline"
+                for snippet in app.snippets
+            ),
+        )
+        assert_rows_are_mapped()
+
+        app.filter_var.set("Manual")
+        app.refresh_snippets()
+        assert _pump_until(root, lambda: app.snippets and all(
+            item["source"] == "manual" for item in app.snippets
+        ))
+        assert_rows_are_mapped()
+        app.filter_var.set("Clipboard")
+        app.refresh_snippets()
+        assert _pump_until(root, lambda: app.snippets and all(
+            item["source"] == "clipboard" for item in app.snippets
+        ))
+        assert_rows_are_mapped()
+
+        app.filter_var.set("All")
+        app.search_var.set("Captured through clipboard")
+        app.refresh_snippets()
+        assert _pump_until(root, lambda: len(app._row_widgets) == 1)
+        assert app.snippets[0]["content"] == "Captured through clipboard pipeline"
+        assert_rows_are_mapped()
+
+        app.search_var.set("")
+        app.refresh_snippets()
+        assert _pump_until(root, lambda: len(app._row_widgets) == 10)
+        assert app.list_canvas.bbox("all")[3] > app.list_canvas.winfo_height()
+        app.list_canvas.yview_moveto(0)
+        app._on_mousewheel(SimpleNamespace(num=5, delta=0, widget=app.list_canvas))
+        assert app.list_canvas.yview()[0] > 0
+
+        original_canvas_height = app.list_canvas.winfo_height()
+        root.geometry("780x500")
+        _pump_events(root, iterations=10, delay=0.01)
+        assert_rows_are_mapped()
+        assert app.list_canvas.winfo_height() < original_canvas_height
+        root.geometry("1350x800")
+        _pump_events(root, iterations=10, delay=0.01)
+        assert_rows_are_mapped()
+    finally:
+        app.on_closing()
+
+
 def test_app_startup_search_filter_and_shutdown(tmp_path):
     db_file = tmp_path / "app_test.db"
     db = DatabaseService(db_path=str(db_file))

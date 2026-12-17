@@ -851,6 +851,10 @@ class ClipDenApp:
         ui_font = FONTS["ui"]
         current_selected_id = self.selected_snippet.get("id") if self.selected_snippet else None
 
+        # A filtered or searched result can be much shorter than the previous
+        # scrollregion; return to the start so the new rows remain in the viewport.
+        self.list_canvas.yview_moveto(0)
+
         for child in self.list_inner.winfo_children():
             child.destroy()
         self._row_widgets.clear()
@@ -988,8 +992,15 @@ class ClipDenApp:
             widget.bind("<Button-1>", lambda _, s=snippet: self._select_snippet(s))
             widget.bind("<Enter>", lambda _, sid=s_id: self._on_row_hover(sid, True))
             widget.bind("<Leave>", lambda _, sid=s_id: self._on_row_hover(sid, False))
-        card.inner.bind(
-            "<Configure>", lambda event, sid=s_id: self._layout_snippet_row(sid, event.width)
+        # The inner frame can be clipped when a row starts shorter than its 10 px
+        # inset. Measure from the row Canvas itself so first sizing does not depend
+        # on a Configure event from an embedded window that cannot yet be mapped.
+        card.bind(
+            "<Configure>",
+            lambda event, sid=s_id, inset=card._padding: self._layout_snippet_row(
+                sid, max(1, event.width - 2 * inset)
+            ),
+            add="+",
         )
         card.bind("<FocusIn>", lambda _event, sid=s_id: self._on_row_focus(sid, True))
         card.bind("<FocusOut>", lambda _event, sid=s_id: self._on_row_focus(sid, False))
