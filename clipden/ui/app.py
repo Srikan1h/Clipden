@@ -14,65 +14,90 @@ from clipden.database import db_service
 from clipden.ui.settings_dialog import SettingsDialog
 from clipden.ui.snippet_dialog import SnippetDialog
 from clipden.ui.styles import COLORS, FONTS, apply_styles
+from clipden.ui.widgets import RoundedButton, RoundedDropdown, RoundedFrame
 from clipden.utils import format_timestamp, get_content_preview
+
+_SEARCH_PLACEHOLDER = "Search snippets..."
 
 
 class _DeleteConfirmDialog(tk.Toplevel):
-    """Dark-themed confirmation dialog for destructive snippet deletion."""
+    """Dark-themed rounded confirmation dialog for destructive snippet deletion."""
 
     def __init__(self, parent: tk.Tk, title: str):
         super().__init__(parent)
         self.transient(parent)
         self.title("Delete Snippet")
-        self.geometry("420x170")
+        self.geometry("430x180")
         self.resizable(False, False)
         self.configure(bg=COLORS["bg_main"])
         self.confirmed = False
 
         ui_font = FONTS["ui"]
-        frame = ttk.Frame(self, padding=20, style="Main.TFrame")
-        frame.pack(fill=tk.BOTH, expand=True)
+        outer = tk.Frame(self, bg=COLORS["bg_main"], padx=14, pady=14)
+        outer.pack(fill=tk.BOTH, expand=True)
+
+        card = RoundedFrame(
+            outer,
+            radius=12,
+            bg_color=COLORS["bg_panel"],
+            border_color=COLORS["border"],
+            parent_bg=COLORS["bg_main"],
+            padding=16,
+        )
+        card.pack(fill=tk.BOTH, expand=True)
 
         heading = tk.Label(
-            frame,
+            card.inner,
             text="Delete snippet?",
             font=(ui_font, 12, "bold"),
-            bg=COLORS["bg_main"],
+            bg=COLORS["bg_panel"],
             fg=COLORS["text_primary"],
             anchor=tk.W,
         )
         heading.pack(fill=tk.X, pady=(0, 6))
 
         msg = tk.Label(
-            frame,
+            card.inner,
             text=f"Permanently delete '{title}'? This cannot be undone.",
             font=(ui_font, 9),
-            bg=COLORS["bg_main"],
+            bg=COLORS["bg_panel"],
             fg=COLORS["text_secondary"],
             anchor=tk.W,
-            wraplength=375,
+            wraplength=360,
             justify=tk.LEFT,
         )
-        msg.pack(fill=tk.X, pady=(0, 16))
+        msg.pack(fill=tk.X, pady=(0, 14))
 
-        btn_frame = ttk.Frame(frame, style="Main.TFrame")
+        btn_frame = tk.Frame(card.inner, bg=COLORS["bg_panel"])
         btn_frame.pack(fill=tk.X, side=tk.BOTTOM)
 
-        cancel_btn = ttk.Button(
-            btn_frame,
-            text="Cancel",
-            style="Secondary.TButton",
-            command=self.destroy,
-        )
-        cancel_btn.pack(side=tk.RIGHT, padx=(8, 0))
-
-        delete_btn = ttk.Button(
+        delete_btn = RoundedButton(
             btn_frame,
             text="Delete",
-            style="Danger.TButton",
             command=self._confirm,
+            radius=9,
+            bg_color=COLORS["danger_bg"],
+            hover_color=COLORS["danger_hover"],
+            active_color=COLORS["danger_hover"],
+            border_color=COLORS["error"],
+            fg_color=COLORS["error"],
+            font=(ui_font, 10, "bold"),
+            width=90,
+            height=34,
+            parent_bg=COLORS["bg_panel"],
         )
         delete_btn.pack(side=tk.RIGHT)
+
+        cancel_btn = RoundedButton(
+            btn_frame,
+            text="Cancel",
+            command=self.destroy,
+            radius=9,
+            width=90,
+            height=34,
+            parent_bg=COLORS["bg_panel"],
+        )
+        cancel_btn.pack(side=tk.RIGHT, padx=(0, 8))
 
         self.bind("<Escape>", lambda _: self.destroy())
         self.bind("<Return>", lambda _: self._confirm())
@@ -95,7 +120,7 @@ class ClipDenApp:
         self.root = root
         self.root.title("clipden")
         self.root.geometry("1040x700")
-        self.root.minsize(820, 520)
+        self.root.minsize(780, 500)
         self.root.configure(bg=COLORS["bg_main"])
 
         self._db_service = database or db_service
@@ -113,7 +138,7 @@ class ClipDenApp:
         self.snippets: List[Dict[str, Any]] = []
         self.selected_snippet: Optional[Dict[str, Any]] = None
         self._row_widgets: Dict[str, Dict[str, Any]] = {}
-        self._filter_buttons: Dict[str, tk.Button] = {}
+        self._placeholder_active = True
         self._search_debounce_timer: Optional[threading.Timer] = None
         self._clear_msg_id: Optional[str] = None
         self._cached_clipboard_text: Optional[str] = None
@@ -137,6 +162,7 @@ class ClipDenApp:
         # Keyboard shortcuts
         self.root.bind("<Control-n>", lambda _: self.open_new_snippet_dialog())
         self.root.bind("<Control-r>", lambda _: self.refresh_snippets())
+        self.root.bind("<Control-k>", lambda _: self._focus_search())
         self.root.bind("<Control-f>", lambda _: self._focus_search())
         self.root.bind("<Control-c>", self._on_ctrl_c)
         self.root.bind("<Escape>", self._on_escape)
@@ -187,12 +213,13 @@ class ClipDenApp:
     # ------------------------------------------------------------------
 
     def _build_header(self) -> None:
+        ui_font = FONTS["ui"]
         wordmark_font = FONTS["wordmark"]
 
-        header = tk.Frame(self.root, bg=COLORS["bg_main"], padx=20, pady=14)
+        header = tk.Frame(self.root, bg=COLORS["bg_main"], padx=18, pady=12)
         header.pack(fill=tk.X)
 
-        # Left: lowercase 'clipden' wordmark (Bitcount Grid Double)
+        # LEFT: lowercase 'clipden' wordmark
         wordmark = tk.Label(
             header,
             text="clipden",
@@ -202,73 +229,69 @@ class ClipDenApp:
         )
         wordmark.pack(side=tk.LEFT)
 
-        # Right: Pause/Resume and Settings
+        # RIGHT: Two compact, equally sized icon-only controls (Pause/Resume & Settings)
         actions = tk.Frame(header, bg=COLORS["bg_main"])
         actions.pack(side=tk.RIGHT)
 
-        settings_btn = ttk.Button(
-            actions,
-            text="⚙ Settings",
-            style="Secondary.TButton",
-            command=self.open_settings_dialog,
-        )
-        settings_btn.pack(side=tk.RIGHT)
-
-        self.pause_resume_btn = ttk.Button(
+        self.pause_resume_btn = RoundedButton(
             actions,
             text="⏸ Pause",
-            style="Secondary.TButton",
+            display_text="⏸",
             command=self._toggle_monitoring,
+            radius=9,
+            width=38,
+            height=38,
+            font=(ui_font, 12),
+            parent_bg=COLORS["bg_main"],
+            tooltip="Pause monitoring",
         )
-        self.pause_resume_btn.pack(side=tk.RIGHT, padx=(0, 8))
+        self.pause_resume_btn.pack(side=tk.LEFT, padx=(0, 8))
 
-        # Subtle header divider
-        tk.Frame(self.root, bg=COLORS["border"], height=1).pack(fill=tk.X)
-
-    def _build_main_panes(self) -> None:
-        ui_font = FONTS["ui"]
-        mono_font = FONTS["mono"]
-
-        body = tk.Frame(self.root, bg=COLORS["bg_main"])
-        body.pack(fill=tk.BOTH, expand=True)
-
-        # Left sidebar / snippet browser
-        left_panel = tk.Frame(body, bg=COLORS["bg_panel"], width=380)
-        left_panel.pack(side=tk.LEFT, fill=tk.BOTH, expand=False)
-        left_panel.pack_propagate(False)
-
-        # Sidebar top controls: + New Snippet & embedded-clear Search
-        sidebar_top = tk.Frame(left_panel, bg=COLORS["bg_panel"], padx=12, pady=12)
-        sidebar_top.pack(fill=tk.X)
-
-        new_btn = ttk.Button(
-            sidebar_top,
-            text="+ New Snippet",
-            style="Primary.TButton",
-            command=self.open_new_snippet_dialog,
+        self.settings_btn = RoundedButton(
+            actions,
+            text="⚙",
+            display_text="⚙",
+            command=self.open_settings_dialog,
+            radius=9,
+            width=38,
+            height=38,
+            font=(ui_font, 12),
+            parent_bg=COLORS["bg_main"],
+            tooltip="Settings",
         )
-        new_btn.pack(fill=tk.X, pady=(0, 10))
+        self.settings_btn.pack(side=tk.LEFT)
+
+        # CENTRE: Expanding rounded search field
+        self._search_box = RoundedFrame(
+            header,
+            radius=10,
+            bg_color=COLORS["bg_elevated"],
+            border_color=COLORS["border"],
+            parent_bg=COLORS["bg_main"],
+            padding=6,
+            height=38,
+        )
+        self._search_box.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(20, 14))
+
+        self._search_icon = tk.Label(
+            self._search_box.inner,
+            text="🔍",
+            font=(ui_font, 10),
+            fg=COLORS["accent"],
+            bg=COLORS["bg_elevated"],
+            padx=6,
+        )
+        self._search_icon.pack(side=tk.LEFT)
 
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write", self._on_search_changed)
 
-        self._search_box = tk.Frame(
-            sidebar_top,
-            bg=COLORS["bg_elevated"],
-            highlightthickness=1,
-            highlightbackground=COLORS["border"],
-            highlightcolor=COLORS["accent"],
-            padx=8,
-            pady=4,
-        )
-        self._search_box.pack(fill=tk.X)
-
         self.search_entry = tk.Entry(
-            self._search_box,
+            self._search_box.inner,
             textvariable=self.search_var,
             font=(ui_font, 10),
             bg=COLORS["bg_elevated"],
-            fg=COLORS["text_primary"],
+            fg=COLORS["text_muted"],
             insertbackground=COLORS["accent"],
             selectbackground=COLORS["accent"],
             selectforeground=COLORS["text_primary"],
@@ -276,24 +299,31 @@ class ClipDenApp:
             bd=0,
             highlightthickness=0,
         )
-        self.search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=2)
-        self.search_entry.bind(
-            "<FocusIn>",
-            lambda _: self._search_box.config(highlightbackground=COLORS["accent"]),
+        self.search_entry.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(2, 4))
+        self.search_entry.insert(0, _SEARCH_PLACEHOLDER)
+        self._placeholder_active = True
+
+        self.search_entry.bind("<FocusIn>", self._on_search_focus_in)
+        self.search_entry.bind("<FocusOut>", self._on_search_focus_out)
+
+        self.search_hint_lbl = tk.Label(
+            self._search_box.inner,
+            text="Ctrl + K",
+            font=(ui_font, 8),
+            fg=COLORS["text_muted"],
+            bg=COLORS["bg_elevated"],
+            padx=6,
         )
-        self.search_entry.bind(
-            "<FocusOut>",
-            lambda _: self._search_box.config(highlightbackground=COLORS["border"]),
-        )
+        self.search_hint_lbl.pack(side=tk.RIGHT)
 
         self.clear_search_btn = tk.Label(
-            self._search_box,
+            self._search_box.inner,
             text="×",
             font=(ui_font, 12, "bold"),
             fg=COLORS["text_muted"],
             bg=COLORS["bg_elevated"],
             cursor="hand2",
-            padx=4,
+            padx=6,
         )
         self.clear_search_btn.bind("<Button-1>", lambda _: self._clear_search())
         self.clear_search_btn.bind(
@@ -305,31 +335,64 @@ class ClipDenApp:
             lambda _: self.clear_search_btn.config(fg=COLORS["text_muted"]),
         )
 
-        # Filter bar
+    def _build_main_panes(self) -> None:
+        ui_font = FONTS["ui"]
+        mono_font = FONTS["mono"]
+
+        body = tk.Frame(self.root, bg=COLORS["bg_main"], padx=18, pady=4)
+        body.pack(fill=tk.BOTH, expand=True)
+
+        # Left sidebar (rounded main panel)
+        left_panel = RoundedFrame(
+            body,
+            radius=13,
+            bg_color=COLORS["bg_panel"],
+            border_color=COLORS["border"],
+            parent_bg=COLORS["bg_main"],
+            padding=10,
+            width=370,
+        )
+        left_panel.pack(side=tk.LEFT, fill=tk.BOTH, expand=False, padx=(0, 12))
+        left_panel.pack_propagate(False)
+
+        # Sidebar top row: + New Snippet (70-75%) & Filter dropdown (25-30%)
+        top_row = tk.Frame(left_panel.inner, bg=COLORS["bg_panel"])
+        top_row.pack(fill=tk.X, pady=(0, 10))
+        top_row.columnconfigure(0, weight=7)
+        top_row.columnconfigure(1, weight=3)
+
+        new_btn = RoundedButton(
+            top_row,
+            text="+ New Snippet",
+            command=self.open_new_snippet_dialog,
+            radius=9,
+            bg_color=COLORS["accent"],
+            hover_color=COLORS["accent_hover"],
+            active_color=COLORS["accent_active"],
+            border_color=COLORS["accent"],
+            fg_color=COLORS["text_primary"],
+            font=(ui_font, 10, "bold"),
+            width=220,
+            height=36,
+            parent_bg=COLORS["bg_panel"],
+        )
+        new_btn.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+
         self.filter_var = tk.StringVar(value="All")
-        filter_bar = tk.Frame(left_panel, bg=COLORS["bg_panel"], padx=12)
-        filter_bar.pack(fill=tk.X, pady=(0, 10))
-
-        for label in ("All", "Clipboard", "Manual"):
-            btn = tk.Button(
-                filter_bar,
-                text=label,
-                font=(ui_font, 9, "bold"),
-                relief=tk.FLAT,
-                bd=0,
-                padx=12,
-                pady=5,
-                cursor="hand2",
-                command=lambda v=label: self._select_filter(v),
-            )
-            btn.pack(side=tk.LEFT, padx=(0, 6))
-            self._filter_buttons[label] = btn
-
-        self._update_filter_buttons()
-        tk.Frame(left_panel, bg=COLORS["border"], height=1).pack(fill=tk.X)
+        self.filter_dropdown = RoundedDropdown(
+            top_row,
+            variable=self.filter_var,
+            options=["All", "Manual", "Clipboard"],
+            on_select=lambda _: self.refresh_snippets(),
+            radius=9,
+            width=105,
+            height=36,
+            parent_bg=COLORS["bg_panel"],
+        )
+        self.filter_dropdown.grid(row=0, column=1, sticky="ew")
 
         # Scrollable snippet list
-        list_container = tk.Frame(left_panel, bg=COLORS["bg_panel"])
+        list_container = tk.Frame(left_panel.inner, bg=COLORS["bg_panel"])
         list_container.pack(fill=tk.BOTH, expand=True)
 
         self.list_canvas = tk.Canvas(
@@ -365,14 +428,18 @@ class ClipDenApp:
         self.list_canvas.bind_all("<Button-4>", self._on_mousewheel)
         self.list_canvas.bind_all("<Button-5>", self._on_mousewheel)
 
-        # Vertical divider between list and detail
-        tk.Frame(body, bg=COLORS["border"], width=1).pack(side=tk.LEFT, fill=tk.Y)
-
-        # Right panel: snippet detail
-        right_panel = tk.Frame(body, bg=COLORS["bg_main"], padx=24, pady=20)
+        # Right panel: rounded detail panel
+        right_panel = RoundedFrame(
+            body,
+            radius=13,
+            bg_color=COLORS["bg_panel"],
+            border_color=COLORS["border"],
+            parent_bg=COLORS["bg_main"],
+            padding=18,
+        )
         right_panel.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        detail_header = tk.Frame(right_panel, bg=COLORS["bg_main"])
+        detail_header = tk.Frame(right_panel.inner, bg=COLORS["bg_panel"])
         detail_header.pack(fill=tk.X, pady=(0, 12))
 
         self.detail_title = tk.Label(
@@ -380,9 +447,9 @@ class ClipDenApp:
             text="Select a snippet",
             font=(ui_font, 15, "bold"),
             fg=COLORS["text_primary"],
-            bg=COLORS["bg_main"],
+            bg=COLORS["bg_panel"],
             anchor=tk.W,
-            wraplength=540,
+            wraplength=520,
             justify=tk.LEFT,
         )
         self.detail_title.pack(fill=tk.X)
@@ -392,70 +459,97 @@ class ClipDenApp:
             text="Choose an item from the list to view, copy, or edit its contents.",
             font=(ui_font, 9),
             fg=COLORS["text_muted"],
-            bg=COLORS["bg_main"],
+            bg=COLORS["bg_panel"],
             anchor=tk.W,
         )
         self.detail_meta.pack(fill=tk.X, pady=(4, 0))
 
         # Action bar
-        actions_bar = tk.Frame(right_panel, bg=COLORS["bg_main"])
+        actions_bar = tk.Frame(right_panel.inner, bg=COLORS["bg_panel"])
         actions_bar.pack(fill=tk.X, pady=(0, 14))
 
-        self.copy_btn = ttk.Button(
+        self.copy_btn = RoundedButton(
             actions_bar,
             text="Copy",
-            style="Primary.TButton",
             command=self.copy_selected_to_clipboard,
+            radius=9,
+            bg_color=COLORS["accent"],
+            hover_color=COLORS["accent_hover"],
+            active_color=COLORS["accent_active"],
+            border_color=COLORS["accent"],
+            fg_color=COLORS["text_primary"],
+            font=(ui_font, 10, "bold"),
+            width=88,
+            height=34,
+            parent_bg=COLORS["bg_panel"],
+            disabled_bg=COLORS["bg_elevated"],
             state=tk.DISABLED,
         )
         self.copy_btn.pack(side=tk.LEFT, padx=(0, 8))
 
-        self.edit_btn = ttk.Button(
+        self.edit_btn = RoundedButton(
             actions_bar,
             text="Edit",
-            style="Secondary.TButton",
             command=self.edit_selected_snippet,
+            radius=9,
+            width=80,
+            height=34,
+            parent_bg=COLORS["bg_panel"],
+            disabled_bg=COLORS["bg_elevated"],
             state=tk.DISABLED,
         )
         self.edit_btn.pack(side=tk.LEFT, padx=(0, 8))
 
-        self.delete_btn = ttk.Button(
+        self.delete_btn = RoundedButton(
             actions_bar,
             text="Delete",
-            style="Danger.TButton",
             command=self.delete_selected_snippet,
+            radius=9,
+            bg_color=COLORS["danger_bg"],
+            hover_color=COLORS["danger_hover"],
+            active_color=COLORS["danger_hover"],
+            border_color=COLORS["error"],
+            fg_color=COLORS["error"],
+            font=(ui_font, 10, "bold"),
+            width=88,
+            height=34,
+            parent_bg=COLORS["bg_panel"],
+            disabled_bg=COLORS["bg_elevated"],
             state=tk.DISABLED,
         )
         self.delete_btn.pack(side=tk.LEFT)
 
-        # Content viewer
-        content_frame = tk.Frame(
-            right_panel,
-            bg=COLORS["bg_panel"],
-            highlightthickness=1,
-            highlightbackground=COLORS["border"],
+        # Rounded detail viewer
+        content_frame = RoundedFrame(
+            right_panel.inner,
+            radius=10,
+            bg_color=COLORS["bg_main"],
+            border_color=COLORS["border"],
+            parent_bg=COLORS["bg_panel"],
+            padding=8,
         )
         content_frame.pack(fill=tk.BOTH, expand=True)
 
         content_scroll = ttk.Scrollbar(
-            content_frame,
+            content_frame.inner,
             orient=tk.VERTICAL,
             style="Dark.Vertical.TScrollbar",
         )
         self.content_view = tk.Text(
-            content_frame,
+            content_frame.inner,
             wrap=tk.WORD,
             font=(mono_font, 10),
-            bg=COLORS["bg_panel"],
+            bg=COLORS["bg_main"],
             fg=COLORS["text_primary"],
             insertbackground=COLORS["accent"],
             selectbackground=COLORS["accent"],
             selectforeground=COLORS["text_primary"],
             relief=tk.FLAT,
             bd=0,
+            highlightthickness=0,
             yscrollcommand=content_scroll.set,
-            padx=14,
-            pady=14,
+            padx=8,
+            pady=8,
         )
         content_scroll.config(command=self.content_view.yview)
 
@@ -466,11 +560,10 @@ class ClipDenApp:
     def _build_footer(self) -> None:
         ui_font = FONTS["ui"]
 
-        tk.Frame(self.root, bg=COLORS["border"], height=1).pack(fill=tk.X, side=tk.BOTTOM)
-        footer = tk.Frame(self.root, bg=COLORS["bg_main"], padx=20, pady=8)
+        footer = tk.Frame(self.root, bg=COLORS["bg_main"], padx=20, pady=10)
         footer.pack(fill=tk.X, side=tk.BOTTOM)
 
-        # Left: clickable monitoring indicator
+        # Left: clickable monitoring indicator + count + flash
         self.monitoring_footer_lbl = tk.Label(
             footer,
             text="● Monitoring active",
@@ -535,41 +628,76 @@ class ClipDenApp:
         ).pack(side=tk.LEFT, anchor=tk.S)
 
     # ------------------------------------------------------------------
-    # Navigation, List Rendering & Interactions
+    # Search, Navigation, List Rendering & Interactions
     # ------------------------------------------------------------------
+
+    def _get_search_query(self) -> str:
+        if self._placeholder_active:
+            return ""
+        return self.search_var.get().strip()
+
+    def _on_search_focus_in(self, _=None) -> None:
+        self._search_box.set_colors(border_color=COLORS["accent"])
+        if self._placeholder_active:
+            self._placeholder_active = False
+            self.search_entry.delete(0, tk.END)
+            self.search_entry.config(fg=COLORS["text_primary"])
+
+    def _on_search_focus_out(self, _=None) -> None:
+        self._search_box.set_colors(border_color=COLORS["border"])
+        if not self.search_var.get():
+            self._placeholder_active = True
+            self.search_entry.insert(0, _SEARCH_PLACEHOLDER)
+            self.search_entry.config(fg=COLORS["text_muted"])
+
+    def _focus_search(self) -> None:
+        self.search_entry.focus_set()
+        if not self._placeholder_active:
+            self.search_entry.selection_range(0, tk.END)
+
+    def _clear_search(self) -> None:
+        if self._search_debounce_timer:
+            self._search_debounce_timer.cancel()
+            self._search_debounce_timer = None
+        self._placeholder_active = False
+        self.search_var.set("")
+        if self.root.focus_get() != self.search_entry:
+            self._placeholder_active = True
+            self.search_entry.insert(0, _SEARCH_PLACEHOLDER)
+            self.search_entry.config(fg=COLORS["text_muted"])
+        self.refresh_snippets()
+
+    def _on_search_changed(self, *_) -> None:
+        val = self.search_var.get()
+        if self._placeholder_active:
+            if val == _SEARCH_PLACEHOLDER:
+                return
+            self._placeholder_active = False
+            self.search_entry.config(fg=COLORS["text_primary"])
+        has_text = bool(val)
+        if has_text:
+            if self.search_hint_lbl.winfo_manager():
+                self.search_hint_lbl.pack_forget()
+            if not self.clear_search_btn.winfo_manager():
+                self.clear_search_btn.pack(side=tk.RIGHT)
+        else:
+            if self.clear_search_btn.winfo_manager():
+                self.clear_search_btn.pack_forget()
+            if not self.search_hint_lbl.winfo_manager():
+                self.search_hint_lbl.pack(side=tk.RIGHT)
+
+        if self._search_debounce_timer:
+            self._search_debounce_timer.cancel()
+        self._search_debounce_timer = threading.Timer(
+            0.25, lambda: self.dispatch_to_ui(self.refresh_snippets)
+        )
+        self._search_debounce_timer.start()
 
     def _on_mousewheel(self, event) -> None:
         if event.num == 4:
             self.list_canvas.yview_scroll(-3, "units")
         elif event.num == 5:
             self.list_canvas.yview_scroll(3, "units")
-
-    def _select_filter(self, label: str) -> None:
-        self.filter_var.set(label)
-        self._update_filter_buttons()
-        self.refresh_snippets()
-
-    def _update_filter_buttons(self) -> None:
-        active = self.filter_var.get()
-        for label, btn in self._filter_buttons.items():
-            if label == active:
-                btn.config(
-                    bg=COLORS["bg_elevated"],
-                    fg=COLORS["accent"],
-                    activebackground=COLORS["bg_elevated"],
-                    activeforeground=COLORS["accent"],
-                )
-            else:
-                btn.config(
-                    bg=COLORS["bg_panel"],
-                    fg=COLORS["text_secondary"],
-                    activebackground=COLORS["bg_elevated"],
-                    activeforeground=COLORS["text_primary"],
-                )
-
-    def _focus_search(self) -> None:
-        self.search_entry.focus_set()
-        self.search_entry.selection_range(0, tk.END)
 
     def _on_ctrl_c(self, _=None):
         focused = self.root.focus_get()
@@ -592,8 +720,8 @@ class ClipDenApp:
 
     def _on_escape(self, _=None) -> None:
         focused = self.root.focus_get()
-        if focused == self.search_entry and self.search_var.get():
-            self.search_var.set("")
+        if focused == self.search_entry and self._get_search_query():
+            self._clear_search()
             return
         self._clear_detail_view()
         self._update_row_selection_styles(None)
@@ -615,14 +743,22 @@ class ClipDenApp:
 
     def _update_monitoring_ui(self, is_active: bool) -> None:
         if is_active:
-            self.pause_resume_btn.config(text="⏸ Pause")
+            self.pause_resume_btn.config(
+                text="⏸ Pause",
+                display_text="⏸",
+                tooltip="Pause monitoring",
+            )
             self.monitoring_footer_lbl.config(
                 text="● Monitoring active",
                 fg=COLORS["success"],
             )
             self.show_flash_message("Monitoring resumed")
         else:
-            self.pause_resume_btn.config(text="▶ Resume")
+            self.pause_resume_btn.config(
+                text="▶ Resume",
+                display_text="▶",
+                tooltip="Resume monitoring",
+            )
             self.monitoring_footer_lbl.config(
                 text="● Monitoring paused",
                 fg=COLORS["accent"],
@@ -639,35 +775,11 @@ class ClipDenApp:
 
         self.dispatch_to_ui(on_ui)
 
-    def _clear_search(self) -> None:
-        if self._search_debounce_timer:
-            self._search_debounce_timer.cancel()
-            self._search_debounce_timer = None
-        self.search_var.set("")
-        self.refresh_snippets()
-
-    def _on_search_changed(self, *_) -> None:
-        has_text = bool(self.search_var.get())
-        if has_text:
-            if not self.clear_search_btn.winfo_ismapped():
-                self.clear_search_btn.pack(side=tk.RIGHT)
-        else:
-            if self.clear_search_btn.winfo_ismapped():
-                self.clear_search_btn.pack_forget()
-
-        if self._search_debounce_timer:
-            self._search_debounce_timer.cancel()
-        self._search_debounce_timer = threading.Timer(
-            0.25, lambda: self.dispatch_to_ui(self.refresh_snippets)
-        )
-        self._search_debounce_timer.start()
-
     def refresh_snippets(self, auto_select_first: bool = False) -> None:
         """Fetch snippets from local SQLite on a background thread and update the list."""
         if self._is_shutting_down:
             return
-        self._update_filter_buttons()
-        search_query = self.search_var.get().strip()
+        search_query = self._get_search_query()
         source_val = self.filter_var.get().lower()
         source_filter = source_val if source_val in ("clipboard", "manual") else None
 
@@ -703,7 +815,7 @@ class ClipDenApp:
         if not items:
             empty_text = (
                 "No matching snippets."
-                if self.search_var.get().strip() or self.filter_var.get() != "All"
+                if self._get_search_query() or self.filter_var.get() != "All"
                 else "No snippets yet.\nCopy text or click + New Snippet."
             )
             tk.Label(
@@ -736,21 +848,24 @@ class ClipDenApp:
         ui_font = FONTS["ui"]
         s_id = snippet["id"]
         title = snippet.get("title") or "Untitled"
-        preview = get_content_preview(snippet.get("content", ""), max_chars=72)
+        preview = get_content_preview(snippet.get("content", ""), max_chars=68)
         source = (snippet.get("source") or "clipboard").capitalize()
         ts = format_timestamp(snippet.get("created_at", ""))
 
-        row = tk.Frame(self.list_inner, bg=COLORS["bg_panel"], cursor="hand2")
-        row.pack(fill=tk.X)
-
-        accent_bar = tk.Frame(row, bg=COLORS["bg_panel"], width=3)
-        accent_bar.pack(side=tk.LEFT, fill=tk.Y)
-
-        content_box = tk.Frame(row, bg=COLORS["bg_panel"], padx=12, pady=10)
-        content_box.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        card = RoundedFrame(
+            self.list_inner,
+            radius=10,
+            bg_color=COLORS["bg_panel"],
+            border_color=COLORS["border"],
+            parent_bg=COLORS["bg_panel"],
+            padding=10,
+            height=78,
+        )
+        card.pack(fill=tk.X, pady=(0, 6))
+        card.config(cursor="hand2")
 
         title_lbl = tk.Label(
-            content_box,
+            card.inner,
             text=title,
             font=(ui_font, 10, "bold"),
             fg=COLORS["text_primary"],
@@ -760,7 +875,7 @@ class ClipDenApp:
         title_lbl.pack(fill=tk.X)
 
         preview_lbl = tk.Label(
-            content_box,
+            card.inner,
             text=preview,
             font=(ui_font, 9),
             fg=COLORS["text_secondary"],
@@ -770,7 +885,7 @@ class ClipDenApp:
         preview_lbl.pack(fill=tk.X, pady=(2, 4))
 
         meta_lbl = tk.Label(
-            content_box,
+            card.inner,
             text=f"{source}  •  {ts}",
             font=(ui_font, 8),
             fg=COLORS["text_muted"],
@@ -779,16 +894,12 @@ class ClipDenApp:
         )
         meta_lbl.pack(fill=tk.X)
 
-        tk.Frame(self.list_inner, bg=COLORS["border"], height=1).pack(fill=tk.X)
-
         self._row_widgets[s_id] = {
-            "row": row,
-            "accent": accent_bar,
-            "box": content_box,
+            "card": card,
             "labels": (title_lbl, preview_lbl, meta_lbl),
         }
 
-        for widget in (row, content_box, title_lbl, preview_lbl, meta_lbl):
+        for widget in (card, card.inner, title_lbl, preview_lbl, meta_lbl):
             widget.bind("<Button-1>", lambda _, s=snippet: self._select_snippet(s))
             widget.bind("<Enter>", lambda _, sid=s_id: self._on_row_hover(sid, True))
             widget.bind("<Leave>", lambda _, sid=s_id: self._on_row_hover(sid, False))
@@ -800,8 +911,7 @@ class ClipDenApp:
         if not widgets:
             return
         bg = COLORS["bg_elevated"] if entering else COLORS["bg_panel"]
-        widgets["row"].config(bg=bg)
-        widgets["box"].config(bg=bg)
+        widgets["card"].set_colors(bg_color=bg)
         for lbl in widgets["labels"]:
             lbl.config(bg=bg)
 
@@ -809,10 +919,8 @@ class ClipDenApp:
         for s_id, widgets in self._row_widgets.items():
             is_selected = s_id == selected_id
             bg = COLORS["selected_bg"] if is_selected else COLORS["bg_panel"]
-            bar_bg = COLORS["accent"] if is_selected else COLORS["bg_panel"]
-            widgets["row"].config(bg=bg)
-            widgets["box"].config(bg=bg)
-            widgets["accent"].config(bg=bar_bg)
+            border = COLORS["accent"] if is_selected else COLORS["border"]
+            widgets["card"].set_colors(bg_color=bg, border_color=border)
             for lbl in widgets["labels"]:
                 lbl.config(bg=bg)
 

@@ -4,6 +4,7 @@ Integration tests for ClipDenApp, SettingsDialog, ClipboardMonitor, and SQLite D
 
 import time
 import tkinter as tk
+from types import SimpleNamespace
 from clipden.clipboard_monitor import ClipboardMonitor
 from clipden.config import config
 from clipden.database import DatabaseService
@@ -30,6 +31,37 @@ def test_app_startup_search_filter_and_shutdown(tmp_path):
 
     assert "Monitoring active" in app.monitoring_footer_lbl.cget("text")
     assert len(app._row_widgets) == 2
+    assert all(
+        button.cget("state") == tk.DISABLED
+        for button in (app.copy_btn, app.edit_btn, app.delete_btn)
+    )
+    assert all(
+        button._current_colors() == ("#242832", "#858A96", "#303540")
+        for button in (app.copy_btn, app.edit_btn, app.delete_btn)
+    )
+    activated = []
+    action_buttons = (app.copy_btn, app.edit_btn, app.delete_btn)
+    for name, button in zip(("copy", "edit", "delete"), action_buttons):
+        button._command = lambda name=name: activated.append(name)
+        button._on_enter()
+        button._on_press()
+        button._on_release()
+        button._on_key_activate()
+    assert activated == []
+
+    app._select_snippet(app.snippets[0])
+    assert all(
+        button.cget("state") == tk.NORMAL
+        for button in action_buttons
+    )
+    assert app.copy_btn._current_colors() == ("#F47216", "#F4F4F5", "#F47216")
+    assert app.edit_btn._current_colors() == ("#242832", "#F4F4F5", "#303540")
+    assert app.delete_btn._current_colors() == ("#3A1D1F", "#E05252", "#E05252")
+    app._clear_detail_view()
+    assert all(
+        button.cget("state") == tk.DISABLED
+        for button in action_buttons
+    )
 
     # Filter by source
     app.filter_var.set("Manual")
@@ -51,6 +83,58 @@ def test_app_startup_search_filter_and_shutdown(tmp_path):
     app.on_closing()
     assert app.monitor.is_worker_alive is False
     assert db._conn is None
+
+
+def test_filter_dropdown_popup_position_selection_and_dismissal():
+    from clipden.ui.widgets import RoundedDropdown
+
+    root = tk.Tk()
+    root.geometry("600x420+80+80")
+    sidebar = tk.Frame(root, width=260, bg="#1C1F26")
+    sidebar.pack(side=tk.LEFT, fill=tk.Y)
+    sidebar.pack_propagate(False)
+    top_row = tk.Frame(sidebar, bg="#1C1F26")
+    top_row.pack(padx=12, pady=16)
+    variable = tk.StringVar(value="All")
+    selected = []
+    dropdown = RoundedDropdown(
+        top_row,
+        variable=variable,
+        options=["All", "Manual", "Clipboard"],
+        on_select=selected.append,
+        width=105,
+    )
+    dropdown.pack()
+    root.update()
+
+    dropdown._open_menu()
+    root.update()
+    popup = dropdown._popup
+    assert popup is not None
+    assert popup.winfo_rootx() >= sidebar.winfo_rootx()
+    assert popup.winfo_rootx() + popup.winfo_width() <= (
+        sidebar.winfo_rootx() + sidebar.winfo_width()
+    )
+    assert popup.winfo_rooty() == dropdown.winfo_rooty() + dropdown.winfo_height() + 3
+
+    row = popup.winfo_children()[0].inner.winfo_children()[2]
+    row.winfo_children()[1].event_generate("<Button-1>")
+    root.update()
+    assert variable.get() == "Clipboard"
+    assert selected == ["Clipboard"]
+    assert dropdown._popup is None
+
+    dropdown._open_menu()
+    root.update()
+    dropdown._on_popup_click(SimpleNamespace(x_root=500, y_root=300))
+    assert dropdown._popup is None
+
+    dropdown._open_menu()
+    root.update()
+    dropdown._popup.event_generate("<Escape>")
+    root.update()
+    assert dropdown._popup is None
+    root.destroy()
 
 
 def test_clipboard_monitor_persists_and_drains_on_stop(tmp_path):
