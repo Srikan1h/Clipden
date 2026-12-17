@@ -1,6 +1,6 @@
 """
-Settings and Supabase configuration dialog for ClipDen.
-Allows configuring project URL and API key, testing connectivity, and persisting to Keyring/.env.
+Settings dialog for ClipDen.
+Displays local SQLite storage location and allows configuring clipboard polling interval.
 """
 
 import tkinter as tk
@@ -15,16 +15,18 @@ class SettingsDialog(tk.Toplevel):
     def __init__(
         self,
         parent: tk.Tk,
-        on_credentials_updated: Optional[Callable[[str, str], None]] = None,
+        db_path: Optional[str] = None,
+        on_settings_updated: Optional[Callable[[], None]] = None,
     ):
         super().__init__(parent)
         self.transient(parent)
         self.title("ClipDen Settings")
-        self.geometry("560x360")
+        self.geometry("540x310")
         self.resizable(False, False)
         self.configure(bg=COLORS["bg_main"])
 
-        self._on_credentials_updated = on_credentials_updated
+        self._db_path = db_path or config.db_path
+        self._on_settings_updated = on_settings_updated
         self._build_ui()
 
         # Center relative to parent
@@ -47,7 +49,7 @@ class SettingsDialog(tk.Toplevel):
 
         header = ttk.Label(
             frame,
-            text="Supabase Cloud Configuration",
+            text="Local Storage & Preferences",
             font=("Ubuntu", 12, "bold"),
             background=COLORS["bg_main"],
         )
@@ -55,47 +57,43 @@ class SettingsDialog(tk.Toplevel):
 
         desc = ttk.Label(
             frame,
-            text="ClipDen securely syncs your clipboard snippets with your Supabase database.",
+            text="ClipDen stores your clipboard snippets locally and offline using SQLite.",
             font=("Ubuntu", 9),
             foreground=COLORS["text_muted"],
             background=COLORS["bg_main"],
         )
         desc.pack(anchor=tk.W, pady=(0, 16))
 
-        # URL
-        url_lbl = ttk.Label(
+        # Local SQLite database path (informational)
+        db_lbl = ttk.Label(
             frame,
-            text="Project URL",
+            text="SQLite Database Location",
             font=("Ubuntu", 10, "bold"),
             background=COLORS["bg_main"],
         )
-        url_lbl.pack(anchor=tk.W, pady=(0, 4))
+        db_lbl.pack(anchor=tk.W, pady=(0, 4))
 
-        self.url_var = tk.StringVar(value=config.supabase_url or "")
-        self.url_entry = ttk.Entry(frame, textvariable=self.url_var, font=("Ubuntu", 10))
-        self.url_entry.pack(fill=tk.X, pady=(0, 12))
-
-        # API Key
-        key_lbl = ttk.Label(
+        self.db_path_var = tk.StringVar(value=self._db_path)
+        db_entry = ttk.Entry(
             frame,
-            text="Publishable / Anon API Key",
-            font=("Ubuntu", 10, "bold"),
-            background=COLORS["bg_main"],
-        )
-        key_lbl.pack(anchor=tk.W, pady=(0, 4))
-
-        self.key_var = tk.StringVar(value=config.supabase_key or "")
-        self.key_entry = ttk.Entry(frame, textvariable=self.key_var, show="•", font=("Ubuntu", 10))
-        self.key_entry.pack(fill=tk.X, pady=(0, 14))
-
-        # Status feedback label
-        self.status_lbl = ttk.Label(
-            frame,
-            text="",
+            textvariable=self.db_path_var,
+            state="readonly",
             font=("Ubuntu", 9),
+        )
+        db_entry.pack(fill=tk.X, pady=(0, 14))
+
+        # Clipboard polling interval
+        poll_lbl = ttk.Label(
+            frame,
+            text="Clipboard Poll Interval (seconds)",
+            font=("Ubuntu", 10, "bold"),
             background=COLORS["bg_main"],
         )
-        self.status_lbl.pack(anchor=tk.W, pady=(0, 10))
+        poll_lbl.pack(anchor=tk.W, pady=(0, 4))
+
+        self.poll_var = tk.StringVar(value=str(config.poll_interval))
+        self.poll_entry = ttk.Entry(frame, textvariable=self.poll_var, font=("Ubuntu", 10))
+        self.poll_entry.pack(fill=tk.X, pady=(0, 14))
 
         # Buttons
         btn_frame = ttk.Frame(frame, style="Main.TFrame")
@@ -117,60 +115,25 @@ class SettingsDialog(tk.Toplevel):
         )
         save_btn.pack(side=tk.RIGHT, padx=(8, 0))
 
-        test_btn = ttk.Button(
-            btn_frame,
-            text="Test Connection",
-            style="Secondary.TButton",
-            command=self._handle_test,
-        )
-        test_btn.pack(side=tk.LEFT)
-
-    def _handle_test(self) -> None:
-        url = self.url_var.get().strip()
-        key = self.key_var.get().strip()
-
-        if not url or not key:
-            self.status_lbl.config(
-                text="Please provide both Project URL and API Key.",
-                foreground=COLORS["danger"],
-            )
-            return
-
-        self.status_lbl.config(text="Testing connection...", foreground=COLORS["text_muted"])
-        self.update_idletasks()
-
-        from supabase import create_client
-
-        try:
-            client = create_client(url, key)
-            res = client.table("snippets").select("id").limit(1).execute()
-            self.status_lbl.config(
-                text="✓ Connection test successful!",
-                foreground=COLORS["success"],
-            )
-        except Exception as e:
-            self.status_lbl.config(
-                text=f"✗ Connection failed: {e}",
-                foreground=COLORS["danger"],
-            )
-
     def _handle_save(self) -> None:
-        url = self.url_var.get().strip()
-        key = self.key_var.get().strip()
-
-        if not url or not key:
+        raw_interval = self.poll_var.get().strip()
+        try:
+            poll_interval = float(raw_interval)
+            if poll_interval <= 0:
+                raise ValueError("Poll interval must be positive.")
+        except ValueError:
             messagebox.showwarning(
-                "Incomplete Credentials",
-                "Both Project URL and API Key are required.",
+                "Invalid Poll Interval",
+                "Please enter a positive number in seconds (e.g. 0.35).",
                 parent=self,
             )
             return
 
-        config.save_credentials(url, key, save_to_keyring=True)
+        config.update_settings(poll_interval=poll_interval)
 
-        if self._on_credentials_updated:
-            self._on_credentials_updated(url, key)
+        if self._on_settings_updated:
+            self._on_settings_updated()
 
-        messagebox.showinfo("Saved", "Supabase credentials updated successfully.", parent=self)
+        messagebox.showinfo("Saved", "Settings updated successfully.", parent=self)
         self.destroy()
 
