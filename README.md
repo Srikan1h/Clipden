@@ -2,34 +2,25 @@
 
 > **Tagline:** Everything you copy. One place to keep.
 
-ClipDen is a lightweight, open-source Linux desktop application built for Ubuntu (Wayland / X11) that automatically captures copied text, persists it to your Supabase PostgreSQL database, and allows you to search, edit, delete, and retrieve previously copied snippets.
+ClipDen is a lightweight, local-first, offline-capable open-source Linux desktop application built for Ubuntu (Wayland / X11) that automatically captures copied text, persists it locally in SQLite, and allows you to search, edit, delete, and retrieve previously copied snippets.
 
 ---
 
-## Connecting ClipDen to Supabase
+## Local-First Storage & Privacy
 
-ClipDen uses your own Supabase project to store clipboard snippets. Your data remains entirely in your database, and ClipDen does not operate a centralized backend.
+ClipDen stores all clipboard history locally on your machine using Python's built-in SQLite database.
 
-### Setup
+- **Default database location:** `~/.local/share/clipden/clipden.db` (or `$XDG_DATA_HOME/clipden/clipden.db`).
+- **Custom database location:** Set `CLIPDEN_DB_PATH` in your environment or `.env` file to override the default path.
+- **Complete privacy:** Your clipboard history remains exclusively on your local machine. ClipDen has no account requirement, no cloud synchronization, no telemetry, and no remote transmission of clipboard data.
 
-1. Create a free project at [supabase.com](https://supabase.com).
-2. Open the **SQL Editor** in your Supabase dashboard.
-3. Open [`database/schema.sql`](database/schema.sql) from this repository, copy the complete script, and run it in the SQL Editor.
-4. Enable **Anonymous Sign-ins** in the Supabase dashboard under **Authentication → Sign In / Providers**.
-5. Open **Project Settings → API Keys**.
-6. Copy your **Project URL** and **Publishable Key** (or anon key).
-7. Launch ClipDen and enter these credentials in the Settings dialog.
-
-> [!IMPORTANT]
-> Use only your Supabase Project URL and Publishable / Anon Key. Never enter your Secret Key or service-role key into ClipDen.
-
-Once connected, ClipDen automatically creates an anonymous authentication session and securely stores your snippets in your own database with user-isolated Row Level Security (RLS).
+---
 
 ## Features
 
-- **Automatic Clipboard Capture (Wayland-First):**
-  - Monitors the system clipboard in the background with zero lag.
-  - Automatically captures copied text and persists to Supabase with source `clipboard`.
+- **Automatic Clipboard Capture (Wayland & X11):**
+  - Monitors the system clipboard in the background with minimal overhead.
+  - Automatically captures copied text and persists it to local SQLite with source `clipboard`.
   - Automatically derives human-readable titles from the first few words or lines.
   - Preserves multiline text, source code snippets, and special characters.
   - Filters out consecutive duplicates and empty/whitespace-only copies.
@@ -50,35 +41,21 @@ Once connected, ClipDen automatically creates an anonymous authentication sessio
   - Delete with safety confirmation dialog.
   - One-click "Copy to Clipboard" with toast confirmation.
 
-- **Supabase Cloud Backend:**
-  - PostgreSQL persistent storage with Row Level Security (RLS) enabled.
-  - Support for Supabase Python SDK and secure system keyring session storage.
-  - Verified against Supabase Database Advisors (Security, Performance, Health).
+- **Local SQLite Backend:**
+  - Zero-config embedded SQLite storage with WAL mode enabled.
+  - Automatically initializes schema and indexes on first launch.
+  - Restrictive owner-only permissions (`0700` directory, `0600` database file) where supported.
 
 ---
 
 ## Technology Stack
 
 - **GUI Framework:** Python 3 + Tkinter / ttk (styled with Ubuntu modern theme)
-- **Backend / Storage:** Supabase PostgreSQL + Supabase Python SDK
+- **Backend / Storage:** Python built-in `sqlite3`
 - **Clipboard Management:** `wl-clipboard` (`wl-paste`, `wl-copy`) and `pyperclip`
-- **Concurrency:** Python `threading` with thread-safe `queue.Queue` for UI dispatch and background sync
-- **Security & Storage:** Python `keyring` (SecretService) and `python-dotenv`
+- **Concurrency:** Python `threading` with thread-safe `queue.Queue` for UI dispatch and background persistence
+- **Configuration:** `python-dotenv`
 - **Testing:** `pytest` unit and integration test suite
-
----
-
-## Database Schema & Row Level Security
-
-The complete database initialization script is available in [`database/schema.sql`](database/schema.sql).
-
-It provisions:
-- **`snippets` Table:** Stores captured and manual snippets with `user_id` defaulting to `auth.uid()`.
-- **Performance Indexes:** Optimized B-tree indexes for `user_id`, `created_at DESC`, and composite `(user_id, created_at DESC)`.
-- **Timestamp Automation:** Trigger using search-path-hardened PL/pgSQL function to update `updated_at`.
-- **Strict Row Level Security (RLS):** Policies restricting access so each authenticated user can only view, insert, update, or delete their own snippets (`(SELECT auth.uid()) = user_id`).
-- **Least-Privilege Grants:** Revokes permissions from `PUBLIC` and `anon`; grants needed table privileges only to `authenticated`.
-- **Verification Assertion:** Automated post-execution check validating that RLS and policy configurations are active.
 
 ---
 
@@ -91,18 +68,19 @@ sudo apt update
 sudo apt install -y python3 python3-venv python3-tk wl-clipboard
 ```
 
-### 2. Configure Environment
+### 2. Optional Configuration
 
-Create a `.env` file in the project root:
+ClipDen works out of the box with no configuration required. To customize the database location or clipboard polling interval, create a `.env` file in the project root (or `~/.config/clipden/config.env`):
 
 ```bash
 cp .env.example .env
 ```
 
-Set your Supabase credentials in `.env`:
+Available options:
+
 ```env
-SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_KEY=your-anon-or-publishable-key
+# Optional custom path for the SQLite database (defaults to ~/.local/share/clipden/clipden.db)
+# CLIPDEN_DB_PATH=~/.local/share/clipden/clipden.db
 CLIPBOARD_POLL_INTERVAL=0.35
 ```
 
@@ -149,4 +127,3 @@ Run the test suite:
 ```bash
 ./.venv/bin/pytest -v
 ```
-

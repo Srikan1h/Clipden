@@ -7,6 +7,6 @@ Icon=clipden
 Terminal=false
 Type=Application
 Categories=Utility;Office;GTK;
-Keywords=clipboard;history;manager;copy;paste;supabase;
+Keywords=clipboard;history;manager;copy;paste;sqlite;
 StartupNotify=true
 StartupWMClass=clipden

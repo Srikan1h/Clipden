@@ -17,13 +17,12 @@ This guide explains how to build and install the official Debian package (`.deb`
 
 ---
 
-## 2. Security & User Configuration
+## 2. Local Storage & User Configuration
 
-- **No hardcoded secrets:** Development `.env` files and local database keys are completely excluded from the package payload.
-- **User-specific configuration:** The installed application discovers user settings from:
-  1. Linux Secret Service (`keyring`)
-  2. `~/.config/clipden/config.env` (user-specific config directory)
-  3. Environment variables
+- **No cloud accounts or secrets:** ClipDen runs completely offline using local SQLite storage (`~/.local/share/clipden/clipden.db`). Development `.env` files are excluded from the package payload.
+- **User-specific configuration:** The installed application discovers optional user settings from:
+  1. `~/.config/clipden/config.env` (user-specific config directory)
+  2. Environment variables (`CLIPDEN_DB_PATH`, `CLIPBOARD_POLL_INTERVAL`)
 - `/opt/clipden/` remains strictly immutable and read-only.
 
 ---
