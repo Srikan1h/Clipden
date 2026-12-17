@@ -97,3 +97,49 @@ def get_content_preview(content: str, max_chars: int = 80) -> str:
         return single_line[:max_chars].rstrip() + "…"
     return single_line
 
+
+def get_snippet_preview(title: str, content: str, source: str) -> str:
+    """Return up to two meaningful preview lines without repeating the title."""
+    lines = [line.strip() for line in (content or "").splitlines() if line.strip()]
+    if not lines:
+        return ""
+
+    def normalize(value: str) -> str:
+        return " ".join((value or "").split()).casefold()
+
+    first_line_matches_title = normalize(lines[0]) == normalize(title)
+    generated_clipboard_title = (
+        source == "clipboard"
+        and normalize(title) == normalize(generate_title(content))
+    )
+    if first_line_matches_title or generated_clipboard_title:
+        lines = lines[1:]
+
+    if not lines:
+        return ""
+    preview = lines[:2]
+    if len(lines) > 2:
+        preview[-1] = preview[-1].rstrip(" .…") + "…"
+    return "\n".join(preview)
+
+
+def format_relative_timestamp(ts_string: str) -> str:
+    """Format an ISO timestamp as a compact relative label for snippet rows."""
+    if not ts_string:
+        return ""
+    try:
+        clean_ts = ts_string.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(clean_ts).astimezone()
+        now = datetime.now().astimezone()
+        seconds = max(0, int((now - dt).total_seconds()))
+        if seconds < 60:
+            return "just now"
+        if seconds < 3600:
+            return f"{seconds // 60}m ago"
+        if seconds < 86400:
+            return f"{seconds // 3600}h ago"
+        if seconds < 7 * 86400:
+            return f"{seconds // 86400}d ago"
+        return dt.strftime("%b %d, %Y")
+    except (TypeError, ValueError, OverflowError):
+        return ts_string[:19].replace("T", " ")

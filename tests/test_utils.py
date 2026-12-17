@@ -2,7 +2,14 @@
 Unit tests for ClipDen utility functions.
 """
 
-from clipden.utils import format_timestamp, generate_title, get_content_preview, validate_snippet
+from clipden.utils import (
+    format_relative_timestamp,
+    format_timestamp,
+    generate_title,
+    get_content_preview,
+    get_snippet_preview,
+    validate_snippet,
+)
 
 
 def test_generate_title_simple():
@@ -73,3 +80,25 @@ def test_get_content_preview():
     assert "\n" not in preview
     assert "Line 1 Line 2" in preview
 
+
+def test_snippet_preview_omits_duplicate_titles_and_limits_lines():
+    clipboard_content = "First line has more than seven words and is shortened\nUseful next line\nThird line\nFourth line"
+    clipboard_title = generate_title(clipboard_content)
+    assert get_snippet_preview(clipboard_title, clipboard_content, "clipboard") == (
+        "Useful next line\nThird line…"
+    )
+
+    manual_content = "  My   Title \nPreview line one\nPreview line two\nextra line"
+    assert get_snippet_preview("my title", manual_content, "manual") == (
+        "Preview line one\nPreview line two…"
+    )
+    assert get_snippet_preview("Different title", "Only content", "manual") == "Only content"
+    assert get_snippet_preview("Same", "Same", "manual") == ""
+
+
+def test_format_relative_timestamp():
+    from datetime import datetime, timedelta, timezone
+
+    recent = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    assert format_relative_timestamp(recent) == "5m ago"
+    assert format_relative_timestamp("") == ""

@@ -4,6 +4,7 @@ Integration tests for ClipDenApp, SettingsDialog, ClipboardMonitor, and SQLite D
 
 import time
 import tkinter as tk
+from types import SimpleNamespace
 from clipden.clipboard_monitor import ClipboardMonitor
 from clipden.config import config
 from clipden.database import DatabaseService
@@ -17,6 +18,121 @@ def _pump_events(root: tk.Tk, iterations: int = 8, delay: float = 0.02) -> None:
         time.sleep(delay)
 
 
+def _pump_until(root: tk.Tk, predicate, timeout: float = 3.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        root.update()
+        if predicate():
+            return True
+        time.sleep(0.02)
+    root.update()
+    return predicate()
+
+
+def test_sidebar_canvas_rows_bootstrap_and_survive_refresh(tmp_path, monkeypatch):
+    from clipden.ui import app as app_module
+
+    db = DatabaseService(db_path=str(tmp_path / "sidebar-render.db"))
+    for index in range(8):
+        content = "Short content" if index % 2 else "Long content line.\n" * 8
+        db.create_snippet(
+            title=f"Fixture {index}",
+            content=content,
+            source="manual" if index % 2 else "clipboard",
+        )
+
+    root = tk.Tk()
+    root.clipboard_get = lambda: ""
+    app = ClipDenApp(root, database=db)
+    root.deiconify()
+    try:
+        assert _pump_until(root, lambda: len(app._row_widgets) == 8)
+
+        def assert_rows_are_mapped():
+            root.update_idletasks()
+            assert len(app._row_widgets) == len(app.snippets)
+            for row in app._row_widgets.values():
+                card = row["card"]
+                assert card.winfo_ismapped()
+                assert card.winfo_height() > 20
+                assert card.inner.winfo_width() > 20
+                assert row["assigned_height"] == card.winfo_height()
+            bounds = app.list_canvas.bbox("all")
+            assert bounds is not None
+            assert bounds[3] > 0
+
+        assert_rows_are_mapped()
+        assert app.list_canvas.bbox("all")[3] > app.list_canvas.winfo_height()
+        app._select_snippet(app.snippets[0])
+        assert app.detail_title.cget("text") == app.snippets[0]["title"]
+
+        app.refresh_snippets()
+        assert _pump_until(root, lambda: len(app._row_widgets) == 8)
+        assert_rows_are_mapped()
+
+        # Exercise the real manual-save callback path without opening a dialog.
+        class FakeSnippetDialog:
+            def __init__(self, parent, title_text, on_save, **_kwargs):
+                on_save("Manual created", "Created through the manual callback")
+
+        monkeypatch.setattr(app_module, "SnippetDialog", FakeSnippetDialog)
+        app.open_new_snippet_dialog()
+        assert _pump_until(root, lambda: any(
+            snippet["title"] == "Manual created" for snippet in app.snippets
+        ))
+        assert_rows_are_mapped()
+
+        # Exercise clipboard queue -> SQLite -> UI callback -> refresh.
+        app.monitor._handle_new_clipboard_text("Captured through clipboard pipeline")
+        assert _pump_until(
+            root,
+            lambda: any(
+                snippet["content"] == "Captured through clipboard pipeline"
+                for snippet in app.snippets
+            ),
+        )
+        assert_rows_are_mapped()
+
+        app.filter_var.set("Manual")
+        app.refresh_snippets()
+        assert _pump_until(root, lambda: app.snippets and all(
+            item["source"] == "manual" for item in app.snippets
+        ))
+        assert_rows_are_mapped()
+        app.filter_var.set("Clipboard")
+        app.refresh_snippets()
+        assert _pump_until(root, lambda: app.snippets and all(
+            item["source"] == "clipboard" for item in app.snippets
+        ))
+        assert_rows_are_mapped()
+
+        app.filter_var.set("All")
+        app.search_var.set("Captured through clipboard")
+        app.refresh_snippets()
+        assert _pump_until(root, lambda: len(app._row_widgets) == 1)
+        assert app.snippets[0]["content"] == "Captured through clipboard pipeline"
+        assert_rows_are_mapped()
+
+        app.search_var.set("")
+        app.refresh_snippets()
+        assert _pump_until(root, lambda: len(app._row_widgets) == 10)
+        assert app.list_canvas.bbox("all")[3] > app.list_canvas.winfo_height()
+        app.list_canvas.yview_moveto(0)
+        app._on_mousewheel(SimpleNamespace(num=5, delta=0, widget=app.list_canvas))
+        assert app.list_canvas.yview()[0] > 0
+
+        original_canvas_height = app.list_canvas.winfo_height()
+        root.geometry("780x500")
+        _pump_events(root, iterations=10, delay=0.01)
+        assert_rows_are_mapped()
+        assert app.list_canvas.winfo_height() < original_canvas_height
+        root.geometry("1350x800")
+        _pump_events(root, iterations=10, delay=0.01)
+        assert_rows_are_mapped()
+    finally:
+        app.on_closing()
+
+
 def test_app_startup_search_filter_and_shutdown(tmp_path):
     db_file = tmp_path / "app_test.db"
     db = DatabaseService(db_path=str(db_file))
@@ -25,17 +141,68 @@ def test_app_startup_search_filter_and_shutdown(tmp_path):
 
     root = tk.Tk()
     root.withdraw()
+    root.clipboard_get = lambda: ""
     app = ClipDenApp(root, database=db)
     _pump_events(root)
 
-    assert "Local SQLite" in app.conn_status_lbl.cget("text")
-    assert len(app.tree.get_children()) == 2
+    from clipden.ui.widgets import MinimalScrollbar
+    assert isinstance(app.list_scroll, MinimalScrollbar)
+    assert isinstance(app.content_scroll, MinimalScrollbar)
+    assert int(app.list_scroll.cget("width")) == int(app.content_scroll.cget("width")) == 5
+    app.content_view.config(state=tk.NORMAL)
+    app.content_view.insert("1.0", "Long description line.\n" * 100)
+    app.content_view.config(state=tk.DISABLED)
+    _pump_events(root, iterations=2, delay=0)
+    assert app.content_view.yview()[1] < 1.0
+    routed_scrolls = []
+    app.content_view.yview_scroll = lambda *args: routed_scrolls.append(args)
+    app._on_mousewheel(SimpleNamespace(num=5, delta=0, widget=app.content_view))
+    assert routed_scrolls == [(1, "units")]
+    assert app._on_content_key(SimpleNamespace(keysym="Down")) == "break"
+    assert routed_scrolls[-1] == (1, "units")
+    app.content_scroll._command("moveto", 1.0)
+    assert app.content_view.yview()[1] == 1.0
+    app._clear_detail_view()
+
+    assert "Monitoring active" in app.monitoring_footer_lbl.cget("text")
+    assert len(app._row_widgets) == 2
+    assert all(
+        button.cget("state") == tk.DISABLED
+        for button in (app.copy_btn, app.edit_btn, app.delete_btn)
+    )
+    assert all(
+        button._current_colors() == ("#242832", "#858A96", "#303540")
+        for button in (app.copy_btn, app.edit_btn, app.delete_btn)
+    )
+    activated = []
+    action_buttons = (app.copy_btn, app.edit_btn, app.delete_btn)
+    for name, button in zip(("copy", "edit", "delete"), action_buttons):
+        button._command = lambda name=name: activated.append(name)
+        button._on_enter()
+        button._on_press()
+        button._on_release()
+        button._on_key_activate()
+    assert activated == []
+
+    app._select_snippet(app.snippets[0])
+    assert all(
+        button.cget("state") == tk.NORMAL
+        for button in action_buttons
+    )
+    assert app.copy_btn._current_colors() == ("#F47216", "#F4F4F5", "#F47216")
+    assert app.edit_btn._current_colors() == ("#242832", "#F4F4F5", "#303540")
+    assert app.delete_btn._current_colors() == ("#3A1D1F", "#E05252", "#E05252")
+    app._clear_detail_view()
+    assert all(
+        button.cget("state") == tk.DISABLED
+        for button in action_buttons
+    )
 
     # Filter by source
     app.filter_var.set("Manual")
     app.refresh_snippets()
     _pump_events(root)
-    assert len(app.tree.get_children()) == 1
+    assert len(app._row_widgets) == 1
     assert app.snippets[0]["source"] == "manual"
 
     # Search query
@@ -43,7 +210,7 @@ def test_app_startup_search_filter_and_shutdown(tmp_path):
     app.search_var.set("Beta")
     app.refresh_snippets()
     _pump_events(root)
-    assert len(app.tree.get_children()) == 1
+    assert len(app._row_widgets) == 1
     assert app.snippets[0]["title"] == "Clipboard Note"
 
     # Graceful and idempotent shutdown
@@ -51,6 +218,148 @@ def test_app_startup_search_filter_and_shutdown(tmp_path):
     app.on_closing()
     assert app.monitor.is_worker_alive is False
     assert db._conn is None
+
+
+def test_filter_dropdown_popup_position_selection_and_dismissal():
+    from clipden.ui.widgets import RoundedDropdown
+
+    root = tk.Tk()
+    root.geometry("600x420+80+80")
+    sidebar = tk.Frame(root, width=260, bg="#1C1F26")
+    sidebar.pack(side=tk.LEFT, fill=tk.Y)
+    sidebar.pack_propagate(False)
+    top_row = tk.Frame(sidebar, bg="#1C1F26")
+    top_row.pack(padx=12, pady=16)
+    variable = tk.StringVar(value="All")
+    selected = []
+    dropdown = RoundedDropdown(
+        top_row,
+        variable=variable,
+        options=["All", "Manual", "Clipboard"],
+        on_select=selected.append,
+        width=105,
+    )
+    dropdown.pack()
+    root.update()
+
+    dropdown._open_menu()
+    root.update()
+    popup = dropdown._popup
+    assert popup is not None
+    assert popup.winfo_rootx() >= sidebar.winfo_rootx()
+    assert popup.winfo_rootx() + popup.winfo_width() <= (
+        sidebar.winfo_rootx() + sidebar.winfo_width()
+    )
+    assert popup.winfo_rooty() == dropdown.winfo_rooty() + dropdown.winfo_height() + 3
+
+    row = popup.winfo_children()[0].inner.winfo_children()[2]
+    row.winfo_children()[1].event_generate("<Button-1>")
+    root.update()
+    assert variable.get() == "Clipboard"
+    assert selected == ["Clipboard"]
+    assert dropdown._popup is None
+
+    dropdown._open_menu()
+    root.update()
+    dropdown._on_popup_click(SimpleNamespace(x_root=500, y_root=300))
+    assert dropdown._popup is None
+
+    dropdown._open_menu()
+    root.update()
+    dropdown._popup.event_generate("<Escape>")
+    root.update()
+    assert dropdown._popup is None
+    root.destroy()
+
+
+def test_borderless_snippet_rows_preserve_hover_and_selection(tmp_path):
+    db = DatabaseService(db_path=str(tmp_path / "rows.db"))
+    db.create_snippet(title="First", content="First preview", source="manual")
+    db.create_snippet(title="Second", content="Second preview", source="manual")
+    long_title = "A title that should be shortened to fit the available sidebar row width"
+    db.create_snippet(
+        title=long_title,
+        content="A preview with many words that must wrap into two lines and then truncate cleanly. More words beyond two lines.",
+        source="manual",
+    )
+    root = tk.Tk()
+    root.withdraw()
+    app = ClipDenApp(root, database=db)
+    _pump_events(root)
+
+    rows_by_title = {snippet["title"]: snippet for snippet in app.snippets}
+    first, second = rows_by_title["First"], rows_by_title["Second"]
+    first_row = app._row_widgets[first["id"]]["card"]
+    second_row = app._row_widgets[second["id"]]["card"]
+    assert first_row._bg_color == "#1C1F26"
+    assert first_row._border_color == "#1C1F26"
+    assert app._row_widgets[first["id"]]["card"].pack_info()["pady"] == (0, 5)
+    long_snippet = rows_by_title[long_title]
+    long_row = app._row_widgets[long_snippet["id"]]
+    root.update_idletasks()
+    app._layout_snippet_row(long_snippet["id"], 60)
+    root.update_idletasks()
+    app._fit_snippet_row(long_snippet["id"])
+    assert long_row["title_label"].cget("text").endswith("…")
+    wrapped = app._wrap_preview_to_width(long_row["preview"], long_row["preview_font"], 60)
+    assert len(wrapped.splitlines()) <= 2
+    assert wrapped.endswith("…")
+    assert int(long_row["card"].cget("height")) > 20
+    assert int(long_row["card"].cget("height")) >= long_row["card"].inner.winfo_reqheight() + 20
+
+    app._select_snippet(first)
+    app._on_row_focus(first["id"], True)
+    assert first_row._border_color == "#858A96"
+    app._on_row_focus(first["id"], False)
+    assert first_row._border_color == "#1C1F26"
+    app._on_row_hover(second["id"], True)
+    assert first_row._bg_color == "#242832"
+    assert second_row._bg_color == "#242832"
+    app._hovered_snippet_ids.discard(second["id"])
+    app._refresh_row_style(second["id"])
+    assert first_row._bg_color == "#242832"
+    assert first_row._border_color == "#1C1F26"
+    assert second_row._bg_color == "#1C1F26"
+
+    app.on_closing()
+
+
+def test_minimal_scrollbar_has_rounded_thumb_and_drag_support():
+    from clipden.ui.widgets import MinimalScrollbar
+
+    root = tk.Tk()
+    root.geometry("160x180+30+30")
+    commands = []
+    scrollbar = MinimalScrollbar(root, command=lambda *args: commands.append(args))
+    scrollbar.pack(fill=tk.Y)
+    root.update()
+    scrollbar.set("0.0", "0.25")
+    root.update()
+    assert int(scrollbar.cget("width")) == 5
+    assert scrollbar._thumb_id is not None
+    scrollbar._on_press(SimpleNamespace(y=scrollbar._thumb_top + 1))
+    scrollbar._on_drag(SimpleNamespace(y=scrollbar._thumb_top + 20))
+    assert commands and commands[-1][0] == "moveto"
+    scrollbar._on_press(SimpleNamespace(y=scrollbar._thumb_bottom + 2))
+    assert commands[-1] == ("scroll", 1, "pages")
+    root.destroy()
+
+
+def test_sidebar_mousewheel_supports_linux_and_touchpad_deltas():
+    calls = []
+
+    class ScrollCanvas:
+        def yview_scroll(self, amount, unit):
+            calls.append((amount, unit))
+
+    canvas = ScrollCanvas()
+    app = SimpleNamespace(list_canvas=canvas, _wheel_target=lambda _event: canvas)
+    ClipDenApp._on_mousewheel(app, SimpleNamespace(num=4, delta=0))
+    ClipDenApp._on_mousewheel(app, SimpleNamespace(num=5, delta=0))
+    ClipDenApp._on_mousewheel(app, SimpleNamespace(num="??", delta=120))
+    ClipDenApp._on_mousewheel(app, SimpleNamespace(num="??", delta=-120))
+    ClipDenApp._on_mousewheel(app, SimpleNamespace(num="??", delta=1))
+    assert calls == [(-1, "units"), (1, "units"), (-1, "units"), (1, "units"), (-1, "units")]
 
 
 def test_clipboard_monitor_persists_and_drains_on_stop(tmp_path):
@@ -73,12 +382,11 @@ def test_clipboard_monitor_persists_and_drains_on_stop(tmp_path):
     db.close()
 
 
-def test_settings_dialog_updates_poll_interval(tmp_path, monkeypatch):
+def test_settings_dialog_updates_poll_interval(tmp_path):
     db_file = tmp_path / "settings_test.db"
     db = DatabaseService(db_path=str(db_file))
 
     original_interval = config.poll_interval
-    monkeypatch.setattr("clipden.ui.settings_dialog.messagebox.showinfo", lambda *args, **kwargs: None)
 
     root = tk.Tk()
     root.withdraw()
