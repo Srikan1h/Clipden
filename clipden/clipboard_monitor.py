@@ -1,8 +1,8 @@
 """
-Background clipboard monitor for Ubuntu Wayland.
+Background clipboard monitor for Ubuntu Wayland/X11.
 Captures text copied from other applications, filters out duplicates,
 ignores images/files, avoids self-captures from ClipDen, and enqueues
-snippets for persistence to Supabase.
+snippets for local SQLite persistence.
 """
 
 import atexit
@@ -104,7 +104,7 @@ class ClipboardMonitor:
                 pyperclip.copy(text)
                 return True
         except Exception as e:
-            print(f"[ClipboardMonitor] Error copying to clipboard: {e}")
+            print(f"[ClipboardMonitor] Error copying to clipboard: {type(e).__name__}")
             try:
                 pyperclip.copy(text)
                 return True
@@ -247,21 +247,32 @@ class ClipboardMonitor:
             return False
 
     def stop(self) -> None:
-        """Stop all monitoring threads and terminate child processes cleanly."""
-        thread_to_join: Optional[threading.Thread] = None
+        """Stop all monitoring threads, drain pending snippets, and terminate child processes cleanly."""
+        monitor_to_join: Optional[threading.Thread] = None
+        processor_to_join: Optional[threading.Thread] = None
         with self._lock:
-            if not self._is_running and not self._monitor_thread:
+            if (
+                not self._is_running
+                and not self._monitor_thread
+                and not self._processor_thread
+            ):
                 return
             self._is_running = False
             self._is_paused = False
             self._stop_event.set()
             self._monitor_stop_event.set()
             if self._monitor_thread and self._monitor_thread.is_alive():
-                thread_to_join = self._monitor_thread
+                monitor_to_join = self._monitor_thread
             self._monitor_thread = None
+            if self._processor_thread and self._processor_thread.is_alive():
+                processor_to_join = self._processor_thread
+            self._processor_thread = None
 
-        if thread_to_join and threading.current_thread() != thread_to_join:
-            thread_to_join.join(timeout=1.0)
+        if monitor_to_join and threading.current_thread() != monitor_to_join:
+            monitor_to_join.join(timeout=1.0)
+
+        if processor_to_join and threading.current_thread() != processor_to_join:
+            processor_to_join.join(timeout=2.0)
 
         if self._watch_proc:
             try:
@@ -314,18 +325,17 @@ class ClipboardMonitor:
     def _monitor_loop(self) -> None:
         """
         Background watcher loop.
-        Monitors clipboard changes on Wayland.
+        Monitors clipboard changes on Wayland/X11.
         """
-        poll_interval = config.poll_interval
-
         while not self._stop_event.is_set() and not self._monitor_stop_event.is_set():
+            poll_interval = config.poll_interval
             try:
                 if not self._is_paused:
                     clip_text = self._read_clipboard()
                     if clip_text:
                         self._handle_new_clipboard_text(clip_text)
             except Exception as e:
-                print(f"[ClipboardMonitor] Loop error: {e}")
+                print(f"[ClipboardMonitor] Loop error: {type(e).__name__}")
 
             # Sleep in small slices to respond promptly to stop events
             slices = int(poll_interval / 0.05) if poll_interval > 0.05 else 1
@@ -336,12 +346,18 @@ class ClipboardMonitor:
 
     def _process_queue_loop(self) -> None:
         """
-        Processes captured snippets from the thread-safe queue and saves them to Supabase.
+        Processes captured snippets from the thread-safe queue and persists them to SQLite.
+        Drains any remaining queued items when stop is requested.
         """
-        while not self._stop_event.is_set():
+        while not self._stop_event.is_set() or not self._queue.empty():
             try:
-                item = self._queue.get(timeout=0.5)
+                if self._stop_event.is_set():
+                    item = self._queue.get_nowait()
+                else:
+                    item = self._queue.get(timeout=0.5)
             except queue.Empty:
+                if self._stop_event.is_set():
+                    break
                 continue
 
             try:
@@ -351,11 +367,11 @@ class ClipboardMonitor:
                         content=item["content"],
                         source=item["source"],
                     )
-                    if self._on_snippet_saved:
+                    if self._on_snippet_saved and not self._stop_event.is_set():
                         self._on_snippet_saved(record)
                 else:
                     print("[ClipboardMonitor] Database service not attached. Item discarded.")
             except Exception as e:
-                print(f"[ClipboardMonitor] Error saving captured snippet: {e}")
+                print(f"[ClipboardMonitor] Error saving captured snippet: {type(e).__name__}")
             finally:
                 self._queue.task_done()

@@ -60,7 +60,7 @@ def validate_snippet(title: str, content: str) -> Tuple[bool, str]:
 
 def format_timestamp(ts_string: str) -> str:
     """
-    Format an ISO timestamp from Supabase into a friendly localized string.
+    Format an ISO timestamp into a friendly localized string.
     """
     if not ts_string:
         return ""

@@ -5,13 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "clipden"
 version = "1.0.0"
-description = "Everything you copy. One place to keep. Linux Desktop Clipboard Manager with Supabase"
+description = "Everything you copy. One place to keep. Local-first Linux Desktop Clipboard Manager powered by SQLite"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "supabase>=2.34.0",
     "pyperclip>=1.9.0",
-    "keyring>=25.0.0",
     "python-dotenv>=1.0.0",
 ]
 

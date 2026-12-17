@@ -58,10 +58,6 @@ class Config:
     def poll_interval(self) -> float:
         return self._poll_interval
 
-    @property
-    def is_configured(self) -> bool:
-        return bool(self._db_path)
-
     def update_settings(self, db_path: Optional[str] = None, poll_interval: Optional[float] = None) -> None:
         """Update runtime configuration values."""
         if db_path is not None and db_path.strip():

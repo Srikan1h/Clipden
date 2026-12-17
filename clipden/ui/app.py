@@ -19,16 +19,19 @@ from clipden.utils import format_timestamp, get_content_preview
 
 
 class ClipDenApp:
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, database=None):
         self.root = root
         self.root.title("ClipDen – Linux Clipboard Manager")
         self.root.geometry("1000x680")
         self.root.minsize(800, 500)
         self.root.configure(bg=COLORS["bg_main"])
 
+        self._db_service = database or db_service
+
         # Thread-safe UI dispatch queue
         self.ui_queue: queue.Queue = queue.Queue()
         self._is_shutting_down = False
+        self._ui_queue_after_id: Optional[str] = None
         self._schedule_ui_queue_processor()
 
         # Setup styling
@@ -46,7 +49,7 @@ class ClipDenApp:
             on_snippet_saved=self._on_snippet_captured_callback,
             on_status_change=self._on_monitor_status_change_callback,
         )
-        self.monitor.set_db_service(db_service)
+        self.monitor.set_db_service(self._db_service)
         self.monitor.set_clipboard_reader(self._get_clipboard_from_main_thread)
 
         # Build UI layout
@@ -63,9 +66,25 @@ class ClipDenApp:
         self.root.bind("<Control-r>", lambda _: self.refresh_snippets())
         self.root.bind("<Control-f>", lambda _: self.search_entry.focus_set())
 
-        # Start initial load and background monitoring
-        self.refresh_snippets()
-        self.monitor.start()
+        # Verify local SQLite storage before loading snippets and starting monitor
+        db_ok, db_msg = self._db_service.test_connection()
+        if db_ok:
+            self.conn_status_lbl.config(
+                text="● Storage: Local SQLite",
+                foreground=COLORS["success"],
+            )
+            self.refresh_snippets()
+            self.monitor.start()
+        else:
+            self.conn_status_lbl.config(
+                text="● Storage: Error",
+                foreground=COLORS["danger"],
+            )
+            messagebox.showerror(
+                "Local Storage Error",
+                f"ClipDen could not initialize its local SQLite database:\n\n{db_msg}",
+                parent=self.root,
+            )
 
     def _get_clipboard_from_main_thread(self) -> Optional[str]:
         return self._cached_clipboard_text
@@ -87,7 +106,7 @@ class ClipDenApp:
                 self._cached_clipboard_text = None
 
         if not self._is_shutting_down:
-            self.root.after(40, self._schedule_ui_queue_processor)
+            self._ui_queue_after_id = self.root.after(40, self._schedule_ui_queue_processor)
 
     def dispatch_to_ui(self, func: Callable[[], None]) -> None:
         """Enqueue a callable to be executed safely on the Tkinter main thread."""
@@ -332,7 +351,7 @@ class ClipDenApp:
         # Left status indicators
         self.conn_status_lbl = ttk.Label(
             status_bar,
-            text="● Supabase: Checking...",
+            text="● Storage: Checking...",
             style="Status.TLabel",
         )
         self.conn_status_lbl.pack(side=tk.LEFT, padx=(0, 16))
@@ -408,29 +427,35 @@ class ClipDenApp:
         self._search_debounce_timer.start()
 
     def refresh_snippets(self, auto_select_first: bool = False) -> None:
-        """Fetch snippets from Supabase on a background thread and update the list."""
+        """Fetch snippets from local SQLite on a background thread and update the list."""
+        if self._is_shutting_down:
+            return
         search_query = self.search_var.get().strip()
         source_val = self.filter_var.get().lower()
         source_filter = source_val if source_val in ("clipboard", "manual") else None
 
         def worker():
             try:
-                data = db_service.get_snippets(
+                data = self._db_service.get_snippets(
                     search_query=search_query if search_query else None,
                     source_filter=source_filter,
                 )
+                if self._is_shutting_down:
+                    return
                 self.dispatch_to_ui(lambda: self._apply_snippets_to_ui(data, auto_select_first))
                 self.dispatch_to_ui(
                     lambda: self.conn_status_lbl.config(
-                        text="● Supabase: Connected",
+                        text="● Storage: Local SQLite",
                         foreground=COLORS["success"],
                     )
                 )
             except Exception as e:
-                print(f"[ClipDen] Fetch error: {e}")
+                if self._is_shutting_down:
+                    return
+                print(f"[ClipDen] Fetch error: {type(e).__name__}")
                 self.dispatch_to_ui(
                     lambda: self.conn_status_lbl.config(
-                        text="● Supabase Error",
+                        text="● Storage: Error",
                         foreground=COLORS["danger"],
                     )
                 )
@@ -543,12 +568,12 @@ class ClipDenApp:
         """Open dialog to manually create a new snippet."""
         def save_worker(title: str, content: str):
             try:
-                new_record = db_service.create_snippet(title=title, content=content, source="manual")
+                self._db_service.create_snippet(title=title, content=content, source="manual")
                 self.dispatch_to_ui(lambda: self.show_flash_message("✓ Snippet created!"))
                 self.dispatch_to_ui(lambda: self.refresh_snippets(auto_select_first=True))
             except Exception as e:
                 self.dispatch_to_ui(
-                    lambda: messagebox.showerror("Save Error", f"Could not create snippet:\n{e}", parent=self.root)
+                    lambda err=e: messagebox.showerror("Save Error", f"Could not create snippet:\n{err}", parent=self.root)
                 )
 
         SnippetDialog(
@@ -566,12 +591,12 @@ class ClipDenApp:
 
         def save_worker(title: str, content: str):
             try:
-                updated_record = db_service.update_snippet(snippet_id=snippet_id, title=title, content=content)
+                self._db_service.update_snippet(snippet_id=snippet_id, title=title, content=content)
                 self.dispatch_to_ui(lambda: self.show_flash_message("✓ Snippet updated!"))
                 self.dispatch_to_ui(self.refresh_snippets)
             except Exception as e:
                 self.dispatch_to_ui(
-                    lambda: messagebox.showerror("Update Error", f"Could not update snippet:\n{e}", parent=self.root)
+                    lambda err=e: messagebox.showerror("Update Error", f"Could not update snippet:\n{err}", parent=self.root)
                 )
 
         SnippetDialog(
@@ -583,7 +608,7 @@ class ClipDenApp:
         )
 
     def delete_selected_snippet(self) -> None:
-        """Prompt user and delete selected snippet from Supabase."""
+        """Prompt user and delete selected snippet from local SQLite."""
         if not self.selected_snippet:
             return
 
@@ -601,33 +626,62 @@ class ClipDenApp:
 
         def delete_worker():
             try:
-                db_service.delete_snippet(snippet_id)
+                self._db_service.delete_snippet(snippet_id)
                 self.dispatch_to_ui(lambda: self.show_flash_message("✓ Snippet deleted."))
                 self.dispatch_to_ui(self.refresh_snippets)
             except Exception as e:
                 self.dispatch_to_ui(
-                    lambda: messagebox.showerror("Delete Error", f"Could not delete snippet:\n{e}", parent=self.root)
+                    lambda err=e: messagebox.showerror("Delete Error", f"Could not delete snippet:\n{err}", parent=self.root)
                 )
 
         threading.Thread(target=delete_worker, daemon=True).start()
 
     def open_settings_dialog(self) -> None:
-        """Open settings dialog to update Supabase configuration."""
-        def on_updated(url: str, key: str):
-            success, msg = db_service.reload_credentials(url, key)
-            if success:
-                self.show_flash_message("✓ Supabase reconnected.")
-                self.refresh_snippets()
-            else:
-                self.show_flash_message("✗ Supabase connection failed.")
-
-        SettingsDialog(parent=self.root, on_credentials_updated=on_updated)
+        """Open settings dialog for local storage info and clipboard preferences."""
+        SettingsDialog(
+            parent=self.root,
+            db_path=self._db_service.db_path,
+            on_settings_updated=lambda: self.show_flash_message("✓ Settings updated."),
+        )
 
     def on_closing(self) -> None:
         """Clean shutdown hook when closing main window."""
+        if self._is_shutting_down:
+            return
         self._is_shutting_down = True
+
+        if self._search_debounce_timer:
+            try:
+                self._search_debounce_timer.cancel()
+            except Exception:
+                pass
+            self._search_debounce_timer = None
+
+        if self._ui_queue_after_id:
+            try:
+                self.root.after_cancel(self._ui_queue_after_id)
+            except Exception:
+                pass
+            self._ui_queue_after_id = None
+
+        if self._clear_msg_id:
+            try:
+                self.root.after_cancel(self._clear_msg_id)
+            except Exception:
+                pass
+            self._clear_msg_id = None
+
         try:
             self.monitor.stop()
         except Exception:
             pass
-        self.root.destroy()
+
+        try:
+            self._db_service.close()
+        except Exception:
+            pass
+
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
