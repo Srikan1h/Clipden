@@ -36,13 +36,16 @@ for p in libtk_paths:
         binaries.append((p, "."))
         break
 
-# Assets (icon)
+# Assets (icon and bundled fonts)
 icon_png = os.path.join(project_dir, "assets", "clipden.png")
 icon_svg = os.path.join(project_dir, "assets", "clipden.svg")
+fonts_dir = os.path.join(project_dir, "assets", "fonts")
 if os.path.exists(icon_png):
     datas.append((icon_png, "assets"))
 if os.path.exists(icon_svg):
     datas.append((icon_svg, "assets"))
+if os.path.isdir(fonts_dir):
+    datas.append((fonts_dir, "assets/fonts"))
 
 hiddenimports = [
     "clipden",

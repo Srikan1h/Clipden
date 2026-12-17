@@ -2,6 +2,9 @@
 Dark-first theme, color tokens, and typography definitions for ClipDen.
 """
 
+import ctypes
+import os
+import sys
 import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
@@ -33,8 +36,24 @@ FONTS: Dict[str, str] = {
 }
 
 
+def _register_bundled_fonts() -> None:
+    """Register bundled TTF fonts with fontconfig on Linux before Tk resolves families."""
+    base_dir = getattr(sys, "_MEIPASS", os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+    font_path = os.path.join(base_dir, "assets", "fonts", "BitcountGridDouble-Regular.ttf")
+    if not os.path.exists(font_path):
+        return
+    try:
+        fc = ctypes.CDLL("libfontconfig.so.1")
+        fc.FcConfigAppFontAddFile.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        fc.FcConfigAppFontAddFile.restype = ctypes.c_int
+        fc.FcConfigAppFontAddFile(None, font_path.encode("utf-8"))
+    except Exception:
+        pass
+
+
 def resolve_fonts(root: tk.Tk) -> Dict[str, str]:
     """Resolve preferred fonts with graceful system fallbacks."""
+    _register_bundled_fonts()
     try:
         available = set(tkfont.families(root))
     except Exception:
@@ -55,7 +74,7 @@ def resolve_fonts(root: tk.Tk) -> Dict[str, str]:
         "TkDefaultFont",
     )
     FONTS["mono"] = pick(
-        ("JetBrains Mono", "Fira Code", "DejaVu Sans Mono", "Monospace"),
+        ("JetBrains Mono", "Fira Code", "DejaVu Sans Mono", "Ubuntu Mono", "Monospace"),
         "TkFixedFont",
     )
     return FONTS

@@ -187,13 +187,12 @@ class ClipDenApp:
     # ------------------------------------------------------------------
 
     def _build_header(self) -> None:
-        ui_font = FONTS["ui"]
         wordmark_font = FONTS["wordmark"]
 
         header = tk.Frame(self.root, bg=COLORS["bg_main"], padx=20, pady=14)
         header.pack(fill=tk.X)
 
-        # Left: lowercase 'clipden' wordmark
+        # Left: lowercase 'clipden' wordmark (Bitcount Grid Double)
         wordmark = tk.Label(
             header,
             text="clipden",
@@ -203,17 +202,9 @@ class ClipDenApp:
         )
         wordmark.pack(side=tk.LEFT)
 
-        # Right: primary & utility actions
+        # Right: Pause/Resume and Settings
         actions = tk.Frame(header, bg=COLORS["bg_main"])
         actions.pack(side=tk.RIGHT)
-
-        new_btn = ttk.Button(
-            actions,
-            text="+ New Snippet",
-            style="Primary.TButton",
-            command=self.open_new_snippet_dialog,
-        )
-        new_btn.pack(side=tk.RIGHT)
 
         settings_btn = ttk.Button(
             actions,
@@ -221,7 +212,7 @@ class ClipDenApp:
             style="Secondary.TButton",
             command=self.open_settings_dialog,
         )
-        settings_btn.pack(side=tk.RIGHT, padx=(0, 8))
+        settings_btn.pack(side=tk.RIGHT)
 
         self.pause_resume_btn = ttk.Button(
             actions,
@@ -230,30 +221,6 @@ class ClipDenApp:
             command=self._toggle_monitoring,
         )
         self.pause_resume_btn.pack(side=tk.RIGHT, padx=(0, 8))
-
-        # Center: prominent search field
-        search_wrap = tk.Frame(header, bg=COLORS["bg_main"])
-        search_wrap.pack(side=tk.RIGHT, fill=tk.X, expand=True, padx=(28, 16))
-
-        self.search_var = tk.StringVar()
-        self.search_var.trace_add("write", self._on_search_changed)
-
-        self.search_entry = ttk.Entry(
-            search_wrap,
-            textvariable=self.search_var,
-            style="Dark.TEntry",
-            font=(ui_font, 10),
-        )
-        self.search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-        clear_btn = ttk.Button(
-            search_wrap,
-            text="✕",
-            width=3,
-            style="Secondary.TButton",
-            command=lambda: self.search_var.set(""),
-        )
-        clear_btn.pack(side=tk.LEFT, padx=(6, 0))
 
         # Subtle header divider
         tk.Frame(self.root, bg=COLORS["border"], height=1).pack(fill=tk.X)
@@ -270,10 +237,78 @@ class ClipDenApp:
         left_panel.pack(side=tk.LEFT, fill=tk.BOTH, expand=False)
         left_panel.pack_propagate(False)
 
+        # Sidebar top controls: + New Snippet & embedded-clear Search
+        sidebar_top = tk.Frame(left_panel, bg=COLORS["bg_panel"], padx=12, pady=12)
+        sidebar_top.pack(fill=tk.X)
+
+        new_btn = ttk.Button(
+            sidebar_top,
+            text="+ New Snippet",
+            style="Primary.TButton",
+            command=self.open_new_snippet_dialog,
+        )
+        new_btn.pack(fill=tk.X, pady=(0, 10))
+
+        self.search_var = tk.StringVar()
+        self.search_var.trace_add("write", self._on_search_changed)
+
+        self._search_box = tk.Frame(
+            sidebar_top,
+            bg=COLORS["bg_elevated"],
+            highlightthickness=1,
+            highlightbackground=COLORS["border"],
+            highlightcolor=COLORS["accent"],
+            padx=8,
+            pady=4,
+        )
+        self._search_box.pack(fill=tk.X)
+
+        self.search_entry = tk.Entry(
+            self._search_box,
+            textvariable=self.search_var,
+            font=(ui_font, 10),
+            bg=COLORS["bg_elevated"],
+            fg=COLORS["text_primary"],
+            insertbackground=COLORS["accent"],
+            selectbackground=COLORS["accent"],
+            selectforeground=COLORS["text_primary"],
+            relief=tk.FLAT,
+            bd=0,
+            highlightthickness=0,
+        )
+        self.search_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=2)
+        self.search_entry.bind(
+            "<FocusIn>",
+            lambda _: self._search_box.config(highlightbackground=COLORS["accent"]),
+        )
+        self.search_entry.bind(
+            "<FocusOut>",
+            lambda _: self._search_box.config(highlightbackground=COLORS["border"]),
+        )
+
+        self.clear_search_btn = tk.Label(
+            self._search_box,
+            text="×",
+            font=(ui_font, 12, "bold"),
+            fg=COLORS["text_muted"],
+            bg=COLORS["bg_elevated"],
+            cursor="hand2",
+            padx=4,
+        )
+        self.clear_search_btn.bind("<Button-1>", lambda _: self._clear_search())
+        self.clear_search_btn.bind(
+            "<Enter>",
+            lambda _: self.clear_search_btn.config(fg=COLORS["text_primary"]),
+        )
+        self.clear_search_btn.bind(
+            "<Leave>",
+            lambda _: self.clear_search_btn.config(fg=COLORS["text_muted"]),
+        )
+
         # Filter bar
         self.filter_var = tk.StringVar(value="All")
-        filter_bar = tk.Frame(left_panel, bg=COLORS["bg_panel"], padx=12, pady=10)
-        filter_bar.pack(fill=tk.X)
+        filter_bar = tk.Frame(left_panel, bg=COLORS["bg_panel"], padx=12)
+        filter_bar.pack(fill=tk.X, pady=(0, 10))
 
         for label in ("All", "Clipboard", "Manual"):
             btn = tk.Button(
@@ -604,7 +639,22 @@ class ClipDenApp:
 
         self.dispatch_to_ui(on_ui)
 
+    def _clear_search(self) -> None:
+        if self._search_debounce_timer:
+            self._search_debounce_timer.cancel()
+            self._search_debounce_timer = None
+        self.search_var.set("")
+        self.refresh_snippets()
+
     def _on_search_changed(self, *_) -> None:
+        has_text = bool(self.search_var.get())
+        if has_text:
+            if not self.clear_search_btn.winfo_ismapped():
+                self.clear_search_btn.pack(side=tk.RIGHT)
+        else:
+            if self.clear_search_btn.winfo_ismapped():
+                self.clear_search_btn.pack_forget()
+
         if self._search_debounce_timer:
             self._search_debounce_timer.cancel()
         self._search_debounce_timer = threading.Timer(
