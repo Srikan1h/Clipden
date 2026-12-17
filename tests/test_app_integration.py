@@ -28,14 +28,14 @@ def test_app_startup_search_filter_and_shutdown(tmp_path):
     app = ClipDenApp(root, database=db)
     _pump_events(root)
 
-    assert "Local SQLite" in app.conn_status_lbl.cget("text")
-    assert len(app.tree.get_children()) == 2
+    assert "Monitoring active" in app.monitoring_footer_lbl.cget("text")
+    assert len(app._row_widgets) == 2
 
     # Filter by source
     app.filter_var.set("Manual")
     app.refresh_snippets()
     _pump_events(root)
-    assert len(app.tree.get_children()) == 1
+    assert len(app._row_widgets) == 1
     assert app.snippets[0]["source"] == "manual"
 
     # Search query
@@ -43,7 +43,7 @@ def test_app_startup_search_filter_and_shutdown(tmp_path):
     app.search_var.set("Beta")
     app.refresh_snippets()
     _pump_events(root)
-    assert len(app.tree.get_children()) == 1
+    assert len(app._row_widgets) == 1
     assert app.snippets[0]["title"] == "Clipboard Note"
 
     # Graceful and idempotent shutdown
@@ -73,12 +73,11 @@ def test_clipboard_monitor_persists_and_drains_on_stop(tmp_path):
     db.close()
 
 
-def test_settings_dialog_updates_poll_interval(tmp_path, monkeypatch):
+def test_settings_dialog_updates_poll_interval(tmp_path):
     db_file = tmp_path / "settings_test.db"
     db = DatabaseService(db_path=str(db_file))
 
     original_interval = config.poll_interval
-    monkeypatch.setattr("clipden.ui.settings_dialog.messagebox.showinfo", lambda *args, **kwargs: None)
 
     root = tk.Tk()
     root.withdraw()

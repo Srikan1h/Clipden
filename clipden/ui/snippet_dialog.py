@@ -8,7 +8,7 @@ from tkinter import ttk
 from tkinter.scrolledtext import ScrolledText
 from typing import Callable, Optional, Tuple
 
-from clipden.ui.styles import COLORS
+from clipden.ui.styles import COLORS, FONTS
 from clipden.utils import validate_snippet
 
 
@@ -24,8 +24,8 @@ class SnippetDialog(tk.Toplevel):
         super().__init__(parent)
         self.transient(parent)
         self.title(title_text)
-        self.geometry("540x520")
-        self.minsize(450, 400)
+        self.geometry("560x520")
+        self.minsize(460, 400)
         self.configure(bg=COLORS["bg_main"])
 
         self._on_save = on_save
@@ -49,58 +49,73 @@ class SnippetDialog(tk.Toplevel):
         self.title_entry.focus_set()
 
     def _build_ui(self, initial_title: str, initial_content: str) -> None:
-        main_frame = ttk.Frame(self, padding=18, style="Main.TFrame")
+        ui_font = FONTS["ui"]
+        mono_font = FONTS["mono"]
+
+        main_frame = ttk.Frame(self, padding=20, style="Main.TFrame")
         main_frame.pack(fill=tk.BOTH, expand=True)
 
         # Title Label & Entry
-        title_lbl = ttk.Label(
+        title_lbl = tk.Label(
             main_frame,
-            text="Snippet Title *",
-            font=("Ubuntu", 10, "bold"),
-            background=COLORS["bg_main"],
+            text="Title",
+            font=(ui_font, 10, "bold"),
+            bg=COLORS["bg_main"],
+            fg=COLORS["text_secondary"],
+            anchor=tk.W,
         )
-        title_lbl.pack(anchor=tk.W, pady=(0, 4))
+        title_lbl.pack(fill=tk.X, pady=(0, 6))
 
         self.title_var = tk.StringVar(value=initial_title)
         self.title_entry = ttk.Entry(
             main_frame,
             textvariable=self.title_var,
-            font=("Ubuntu", 11),
+            style="Dark.TEntry",
+            font=(ui_font, 11),
         )
         self.title_entry.pack(fill=tk.X, pady=(0, 14))
 
         # Content Label & Text Box
-        content_lbl = ttk.Label(
+        content_lbl = tk.Label(
             main_frame,
-            text="Snippet Content *",
-            font=("Ubuntu", 10, "bold"),
-            background=COLORS["bg_main"],
+            text="Content",
+            font=(ui_font, 10, "bold"),
+            bg=COLORS["bg_main"],
+            fg=COLORS["text_secondary"],
+            anchor=tk.W,
         )
-        content_lbl.pack(anchor=tk.W, pady=(0, 4))
+        content_lbl.pack(fill=tk.X, pady=(0, 6))
 
         self.content_text = ScrolledText(
             main_frame,
             wrap=tk.WORD,
-            font=("Monospace", 10),
-            bg="#ffffff",
-            fg=COLORS["text_main"],
-            insertbackground=COLORS["text_main"],
-            relief=tk.SOLID,
-            borderwidth=1,
+            font=(mono_font, 10),
+            bg=COLORS["bg_panel"],
+            fg=COLORS["text_primary"],
+            insertbackground=COLORS["accent"],
+            selectbackground=COLORS["accent"],
+            selectforeground=COLORS["text_primary"],
+            relief=tk.FLAT,
+            highlightthickness=1,
+            highlightbackground=COLORS["border"],
+            highlightcolor=COLORS["accent"],
+            padx=10,
+            pady=10,
         )
         self.content_text.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
         if initial_content:
             self.content_text.insert("1.0", initial_content)
 
         # Error / Validation Label
-        self.error_label = ttk.Label(
+        self.error_label = tk.Label(
             main_frame,
             text="",
-            foreground=COLORS["danger"],
-            font=("Ubuntu", 9, "bold"),
-            background=COLORS["bg_main"],
+            fg=COLORS["error"],
+            bg=COLORS["bg_main"],
+            font=(ui_font, 9),
+            anchor=tk.W,
         )
-        self.error_label.pack(anchor=tk.W, pady=(0, 10))
+        self.error_label.pack(fill=tk.X, pady=(0, 10))
 
         # Button Bar
         btn_frame = ttk.Frame(main_frame, style="Main.TFrame")
@@ -146,4 +161,3 @@ class SnippetDialog(tk.Toplevel):
     @property
     def result(self) -> Optional[Tuple[str, str]]:
         return self._saved_data
-

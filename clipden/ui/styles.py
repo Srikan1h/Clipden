@@ -1,148 +1,193 @@
 """
-Theme and styling definitions for ClipDen Tkinter/ttk interface.
+Dark-first theme, color tokens, and typography definitions for ClipDen.
 """
 
 import tkinter as tk
+from tkinter import font as tkfont
 from tkinter import ttk
+from typing import Dict
 
-# Modern color palette inspired by Ubuntu desktop
-COLORS = {
-    "bg_main": "#f7f7f9",
-    "bg_sidebar": "#ffffff",
-    "bg_card": "#ffffff",
-    "text_main": "#1e1e24",
-    "text_muted": "#6c757d",
-    "text_light": "#ffffff",
-    "primary": "#e95420",  # Ubuntu Orange
-    "primary_hover": "#d14817",
-    "primary_active": "#b83e14",
-    "secondary": "#77216f",  # Ubuntu Aubergine
-    "accent_blue": "#2072b8",
-    "success": "#2e7d32",
-    "warning": "#ed6c02",
-    "danger": "#d32f2f",
-    "border": "#e0e0e0",
-    "selected": "#ffeedd",
-    "selected_border": "#e95420",
-    "badge_clipboard": "#e8f0fe",
-    "badge_clipboard_fg": "#1a73e8",
-    "badge_manual": "#fef7e0",
-    "badge_manual_fg": "#b06000",
+# Design tokens
+COLORS: Dict[str, str] = {
+    "bg_main": "#14161A",
+    "bg_panel": "#1C1F26",
+    "bg_elevated": "#242832",
+    "border": "#303540",
+    "accent": "#F47216",
+    "accent_hover": "#E0620C",
+    "accent_active": "#C85509",
+    "text_primary": "#F4F4F5",
+    "text_secondary": "#A1A1AA",
+    "text_muted": "#858A96",
+    "success": "#3FB950",
+    "error": "#E05252",
+    "danger_bg": "#3A1D1F",
+    "danger_hover": "#4D2528",
+    "selected_bg": "#242832",
+}
+
+FONTS: Dict[str, str] = {
+    "wordmark": "TkFixedFont",
+    "ui": "TkDefaultFont",
+    "mono": "TkFixedFont",
 }
 
 
+def resolve_fonts(root: tk.Tk) -> Dict[str, str]:
+    """Resolve preferred fonts with graceful system fallbacks."""
+    try:
+        available = set(tkfont.families(root))
+    except Exception:
+        available = set()
+
+    def pick(candidates, default):
+        for name in candidates:
+            if name in available:
+                return name
+        return default
+
+    FONTS["wordmark"] = pick(
+        ("Bitcount Grid Double", "JetBrains Mono", "DejaVu Sans Mono", "Monospace"),
+        "TkFixedFont",
+    )
+    FONTS["ui"] = pick(
+        ("Inter", "Helvetica Neue", "Arial", "DejaVu Sans", "Ubuntu"),
+        "TkDefaultFont",
+    )
+    FONTS["mono"] = pick(
+        ("JetBrains Mono", "Fira Code", "DejaVu Sans Mono", "Monospace"),
+        "TkFixedFont",
+    )
+    return FONTS
+
+
 def apply_styles(root: tk.Tk) -> ttk.Style:
-    """Apply modern ttk theme styles."""
+    """Apply dark-first ttk theme styles."""
+    resolve_fonts(root)
+    ui_font = FONTS["ui"]
+
     style = ttk.Style(root)
-    # Use clam or default as the base for custom colors
-    available_themes = style.theme_names()
-    if "clam" in available_themes:
+    if "clam" in style.theme_names():
         style.theme_use("clam")
 
-    # General frames
+    # Frames
     style.configure("Main.TFrame", background=COLORS["bg_main"])
-    style.configure("Sidebar.TFrame", background=COLORS["bg_sidebar"])
-    style.configure("Card.TFrame", background=COLORS["bg_card"], relief="flat")
-    style.configure("Toolbar.TFrame", background=COLORS["bg_main"])
+    style.configure("Panel.TFrame", background=COLORS["bg_panel"])
+    style.configure("Elevated.TFrame", background=COLORS["bg_elevated"])
+    style.configure("Border.TFrame", background=COLORS["border"])
 
     # Labels
     style.configure(
-        "Header.TLabel",
+        "Main.TLabel",
         background=COLORS["bg_main"],
-        foreground=COLORS["text_main"],
-        font=("Ubuntu", 14, "bold"),
+        foreground=COLORS["text_primary"],
+        font=(ui_font, 10),
     )
     style.configure(
-        "Subheader.TLabel",
+        "Panel.TLabel",
+        background=COLORS["bg_panel"],
+        foreground=COLORS["text_primary"],
+        font=(ui_font, 10),
+    )
+    style.configure(
+        "Muted.TLabel",
         background=COLORS["bg_main"],
         foreground=COLORS["text_muted"],
-        font=("Ubuntu", 10),
-    )
-    style.configure(
-        "Status.TLabel",
-        background=COLORS["bg_main"],
-        foreground=COLORS["text_muted"],
-        font=("Ubuntu", 9),
-    )
-    style.configure(
-        "CardTitle.TLabel",
-        background=COLORS["bg_card"],
-        foreground=COLORS["text_main"],
-        font=("Ubuntu", 12, "bold"),
-    )
-    style.configure(
-        "CardMeta.TLabel",
-        background=COLORS["bg_card"],
-        foreground=COLORS["text_muted"],
-        font=("Ubuntu", 9),
+        font=(ui_font, 9),
     )
 
-    # Primary Action Button
+    # Primary Accent Button
     style.configure(
         "Primary.TButton",
-        background=COLORS["primary"],
-        foreground=COLORS["text_light"],
-        font=("Ubuntu", 10, "bold"),
+        background=COLORS["accent"],
+        foreground=COLORS["text_primary"],
+        font=(ui_font, 10, "bold"),
+        padding=(14, 7),
+        borderwidth=0,
+        focusthickness=1,
+        focuscolor=COLORS["accent"],
+    )
+    style.map(
+        "Primary.TButton",
+        background=[
+            ("disabled", COLORS["bg_elevated"]),
+            ("pressed", COLORS["accent_active"]),
+            ("active", COLORS["accent_hover"]),
+        ],
+        foreground=[("disabled", COLORS["text_muted"])],
+    )
+
+    # Secondary Button
+    style.configure(
+        "Secondary.TButton",
+        background=COLORS["bg_elevated"],
+        foreground=COLORS["text_primary"],
+        font=(ui_font, 10),
+        padding=(12, 6),
+        borderwidth=1,
+        bordercolor=COLORS["border"],
+        focusthickness=1,
+        focuscolor=COLORS["accent"],
+    )
+    style.map(
+        "Secondary.TButton",
+        background=[
+            ("disabled", COLORS["bg_panel"]),
+            ("pressed", COLORS["border"]),
+            ("active", "#2E3340"),
+        ],
+        foreground=[("disabled", COLORS["text_muted"])],
+    )
+
+    # Danger Button
+    style.configure(
+        "Danger.TButton",
+        background=COLORS["danger_bg"],
+        foreground=COLORS["error"],
+        font=(ui_font, 10, "bold"),
         padding=(12, 6),
         borderwidth=0,
     )
     style.map(
-        "Primary.TButton",
-        background=[("active", COLORS["primary_hover"]), ("pressed", COLORS["primary_active"])],
-        foreground=[("disabled", "#a0a0a0")],
-    )
-
-    # Standard / Secondary Button
-    style.configure(
-        "Secondary.TButton",
-        background="#e8eaed",
-        foreground=COLORS["text_main"],
-        font=("Ubuntu", 10),
-        padding=(10, 5),
-        borderwidth=0,
-    )
-    style.map(
-        "Secondary.TButton",
-        background=[("active", "#dadce0"), ("pressed", "#bdc1c6")],
-    )
-
-    # Danger Button (e.g. Delete)
-    style.configure(
         "Danger.TButton",
-        background="#feebe9",
-        foreground=COLORS["danger"],
-        font=("Ubuntu", 10, "bold"),
-        padding=(10, 5),
-        borderwidth=0,
-    )
-    style.map(
-        "Danger.TButton",
-        background=[("active", "#fad2cf"), ("pressed", "#f8b4af")],
+        background=[
+            ("disabled", COLORS["bg_panel"]),
+            ("pressed", COLORS["danger_hover"]),
+            ("active", COLORS["danger_hover"]),
+        ],
+        foreground=[("disabled", COLORS["text_muted"])],
     )
 
-    # Treeview Styling
+    # Dark Entry
     style.configure(
-        "Snippets.Treeview",
-        background="#ffffff",
-        foreground=COLORS["text_main"],
-        fieldbackground="#ffffff",
-        rowheight=32,
-        font=("Ubuntu", 10),
+        "Dark.TEntry",
+        fieldbackground=COLORS["bg_elevated"],
+        foreground=COLORS["text_primary"],
+        insertcolor=COLORS["text_primary"],
+        bordercolor=COLORS["border"],
+        lightcolor=COLORS["border"],
+        darkcolor=COLORS["border"],
+        padding=(8, 6),
+    )
+    style.map(
+        "Dark.TEntry",
+        bordercolor=[("focus", COLORS["accent"])],
+        lightcolor=[("focus", COLORS["accent"])],
+    )
+
+    # Dark Scrollbar
+    style.configure(
+        "Dark.Vertical.TScrollbar",
+        background=COLORS["bg_elevated"],
+        troughcolor=COLORS["bg_panel"],
+        bordercolor=COLORS["bg_panel"],
+        arrowcolor=COLORS["text_muted"],
+        relief="flat",
         borderwidth=0,
     )
     style.map(
-        "Snippets.Treeview",
-        background=[("selected", COLORS["selected"])],
-        foreground=[("selected", COLORS["text_main"])],
-    )
-    style.configure(
-        "Snippets.Treeview.Heading",
-        background="#f1f3f4",
-        foreground=COLORS["text_main"],
-        font=("Ubuntu", 10, "bold"),
-        padding=(6, 6),
-        borderwidth=1,
+        "Dark.Vertical.TScrollbar",
+        background=[("active", COLORS["border"])],
     )
 
     return style
-
