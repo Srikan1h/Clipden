@@ -50,7 +50,7 @@ def test_sidebar_canvas_rows_bootstrap_and_survive_refresh(tmp_path, monkeypatch
 
         def assert_rows_are_mapped():
             root.update_idletasks()
-            assert len(app._row_widgets) == len(app.snippets)
+            assert len(app._row_widgets) == min(app._render_next_index, len(app.snippets))
             for row in app._row_widgets.values():
                 card = row["card"]
                 assert card.winfo_ismapped()
@@ -80,6 +80,9 @@ def test_sidebar_canvas_rows_bootstrap_and_survive_refresh(tmp_path, monkeypatch
         assert _pump_until(root, lambda: any(
             snippet["title"] == "Manual created" for snippet in app.snippets
         ))
+        assert_rows_are_mapped()
+        app._scroll_snippet_list("moveto", 1.0)
+        assert len(app._row_widgets) == 9
         assert_rows_are_mapped()
 
         # Exercise clipboard queue -> SQLite -> UI callback -> refresh.
@@ -115,7 +118,9 @@ def test_sidebar_canvas_rows_bootstrap_and_survive_refresh(tmp_path, monkeypatch
 
         app.search_var.set("")
         app.refresh_snippets()
-        assert _pump_until(root, lambda: len(app._row_widgets) == 10)
+        assert _pump_until(root, lambda: len(app._row_widgets) == app._render_batch_size)
+        app._render_more_snippets()
+        assert len(app._row_widgets) == 10
         assert app.list_canvas.bbox("all")[3] > app.list_canvas.winfo_height()
         app.list_canvas.yview_moveto(0)
         app._on_mousewheel(SimpleNamespace(num=5, delta=0, widget=app.list_canvas))
@@ -129,6 +134,36 @@ def test_sidebar_canvas_rows_bootstrap_and_survive_refresh(tmp_path, monkeypatch
         root.geometry("1350x800")
         _pump_events(root, iterations=10, delay=0.01)
         assert_rows_are_mapped()
+    finally:
+        app.on_closing()
+
+
+def test_large_history_renders_in_batches_and_cancels_stale_rows(tmp_path):
+    db = DatabaseService(db_path=str(tmp_path / "incremental-render.db"))
+    for index in range(30):
+        db.create_snippet(
+            title=f"History item {index}",
+            content=("A longer preview line\n" * 4) if index % 2 else "Short preview",
+            source="manual" if index % 2 else "clipboard",
+        )
+    rows = db.get_snippets()
+
+    root = tk.Tk()
+    root.withdraw()
+    root.clipboard_get = lambda: ""
+    app = ClipDenApp(root, database=db)
+    try:
+        # A large result starts with one usable row and yields to Tk immediately.
+        app._apply_snippets_to_ui(rows)
+        assert len(app._row_widgets) == app._render_batch_size
+        app._render_more_snippets()
+        assert len(app._row_widgets) == app._render_batch_size * 2
+
+        # Applying a newer result resets pagination to its first page.
+        newest = [rows[-1]]
+        app._apply_snippets_to_ui(newest)
+        assert list(app._row_widgets) == [newest[0]["id"]]
+        assert app.snippets == newest
     finally:
         app.on_closing()
 
@@ -353,13 +388,19 @@ def test_sidebar_mousewheel_supports_linux_and_touchpad_deltas():
             calls.append((amount, unit))
 
     canvas = ScrollCanvas()
-    app = SimpleNamespace(list_canvas=canvas, _wheel_target=lambda _event: canvas)
+    pagination_checks = []
+    app = SimpleNamespace(
+        list_canvas=canvas,
+        _wheel_target=lambda _event: canvas,
+        _maybe_render_more_snippets=lambda: pagination_checks.append(True),
+    )
     ClipDenApp._on_mousewheel(app, SimpleNamespace(num=4, delta=0))
     ClipDenApp._on_mousewheel(app, SimpleNamespace(num=5, delta=0))
     ClipDenApp._on_mousewheel(app, SimpleNamespace(num="??", delta=120))
     ClipDenApp._on_mousewheel(app, SimpleNamespace(num="??", delta=-120))
     ClipDenApp._on_mousewheel(app, SimpleNamespace(num="??", delta=1))
     assert calls == [(-1, "units"), (1, "units"), (-1, "units"), (1, "units"), (-1, "units")]
+    assert len(pagination_checks) == len(calls)
 
 
 def test_clipboard_monitor_persists_and_drains_on_stop(tmp_path):

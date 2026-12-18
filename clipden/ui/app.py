@@ -133,6 +133,10 @@ class ClipDenApp:
 
         # Setup styling & fonts
         self.style = apply_styles(self.root)
+        ui_font = FONTS["ui"]
+        self._row_title_font = tkfont.Font(root=self.root, font=(ui_font, 10, "bold"))
+        self._row_preview_font = tkfont.Font(root=self.root, font=(ui_font, 9))
+        self._row_meta_font = tkfont.Font(root=self.root, font=(ui_font, 8))
 
         # State
         self.snippets: List[Dict[str, Any]] = []
@@ -144,6 +148,10 @@ class ClipDenApp:
         self._search_debounce_timer: Optional[threading.Timer] = None
         self._clear_msg_id: Optional[str] = None
         self._cached_clipboard_text: Optional[str] = None
+        self._refresh_generation = 0
+        self._render_generation = 0
+        self._render_batch_size = 8
+        self._render_next_index = 0
 
         # Clipboard Monitor
         self.monitor = ClipboardMonitor(
@@ -204,7 +212,7 @@ class ClipDenApp:
                 self._cached_clipboard_text = None
 
         if not self._is_shutting_down:
-            self._ui_queue_after_id = self.root.after(40, self._schedule_ui_queue_processor)
+            self._ui_queue_after_id = self.root.after(100, self._schedule_ui_queue_processor)
 
     def dispatch_to_ui(self, func: Callable[[], None]) -> None:
         """Enqueue a callable to be executed safely on the Tkinter main thread."""
@@ -405,7 +413,7 @@ class ClipDenApp:
         )
         self.list_scroll = MinimalScrollbar(
             list_container,
-            command=self.list_canvas.yview,
+            command=self._scroll_snippet_list,
             parent_bg=COLORS["bg_panel"],
             width=5,
         )
@@ -708,6 +716,8 @@ class ClipDenApp:
             if units == 0:
                 units = -1 if event.delta > 0 else 1
             target.yview_scroll(units, "units")
+        if target is self.list_canvas:
+            self._maybe_render_more_snippets()
 
     def _wheel_target(self, event):
         widget = getattr(event, "widget", None)
@@ -824,6 +834,8 @@ class ClipDenApp:
         """Fetch snippets from local SQLite on a background thread and update the list."""
         if self._is_shutting_down:
             return
+        self._refresh_generation += 1
+        refresh_generation = self._refresh_generation
         search_query = self._get_search_query()
         source_val = self.filter_var.get().lower()
         source_filter = source_val if source_val in ("clipboard", "manual") else None
@@ -834,9 +846,13 @@ class ClipDenApp:
                     search_query=search_query if search_query else None,
                     source_filter=source_filter,
                 )
-                if self._is_shutting_down:
+                if self._is_shutting_down or refresh_generation != self._refresh_generation:
                     return
-                self.dispatch_to_ui(lambda: self._apply_snippets_to_ui(data, auto_select_first))
+                self.dispatch_to_ui(
+                    lambda: self._apply_snippets_to_ui(data, auto_select_first)
+                    if refresh_generation == self._refresh_generation
+                    else None
+                )
             except Exception as e:
                 if self._is_shutting_down:
                     return
@@ -850,6 +866,10 @@ class ClipDenApp:
         self.snippets = items
         ui_font = FONTS["ui"]
         current_selected_id = self.selected_snippet.get("id") if self.selected_snippet else None
+
+        self._render_generation += 1
+        render_generation = self._render_generation
+        self._render_next_index = 0
 
         # A filtered or searched result can be much shorter than the previous
         # scrollregion; return to the start so the new rows remain in the viewport.
@@ -881,12 +901,9 @@ class ClipDenApp:
             self._clear_detail_view()
             return
 
-        matched_snippet = None
-        for s in items:
-            s_id = s["id"]
-            if s_id == current_selected_id:
-                matched_snippet = s
-            self._create_snippet_row(s)
+        matched_snippet = next(
+            (snippet for snippet in items if snippet["id"] == current_selected_id), None
+        )
 
         if matched_snippet:
             self._select_snippet(matched_snippet)
@@ -894,6 +911,45 @@ class ClipDenApp:
             self._select_snippet(items[0])
         elif not self.selected_snippet:
             self._clear_detail_view()
+
+        self._render_snippet_batch(items, 0, render_generation)
+
+    def _render_snippet_batch(
+        self, items: List[Dict[str, Any]], start: int, generation: int
+    ) -> None:
+        """Create one page of rows, leaving the remaining history for scrolling."""
+        if self._is_shutting_down or generation != self._render_generation:
+            return
+
+        stop = min(start + self._render_batch_size, len(items))
+        selected_id = self.selected_snippet.get("id") if self.selected_snippet else None
+        for snippet in items[start:stop]:
+            self._create_snippet_row(snippet)
+            if snippet["id"] == selected_id:
+                self._refresh_row_style(snippet["id"])
+
+        self._render_next_index = stop
+
+    def _render_more_snippets(self) -> None:
+        if self._render_next_index >= len(self.snippets):
+            return
+        self._render_snippet_batch(
+            self.snippets, self._render_next_index, self._render_generation
+        )
+
+    def _maybe_render_more_snippets(self) -> None:
+        if self._render_next_index >= len(self.snippets):
+            return
+        try:
+            _first, last = self.list_canvas.yview()
+        except tk.TclError:
+            return
+        if last >= 0.95:
+            self._render_more_snippets()
+
+    def _scroll_snippet_list(self, *args) -> None:
+        self.list_canvas.yview(*args)
+        self._maybe_render_more_snippets()
 
     def _create_snippet_row(self, snippet: Dict[str, Any]) -> None:
         ui_font = FONTS["ui"]
@@ -965,10 +1021,6 @@ class ClipDenApp:
         if preview_lbl is not None:
             labels += (preview_lbl,)
         members = (card, card.inner) + labels
-        title_font = tkfont.Font(root=self.root, font=(ui_font, 10, "bold"))
-        preview_font = tkfont.Font(root=self.root, font=(ui_font, 9))
-        meta_font = tkfont.Font(root=self.root, font=(ui_font, 8))
-
         self._row_widgets[s_id] = {
             "card": card,
             "labels": labels,
@@ -979,12 +1031,11 @@ class ClipDenApp:
             "members": members,
             "title": title,
             "preview": preview,
-            "title_font": title_font,
-            "preview_font": preview_font,
-            "meta_font": meta_font,
+            "title_font": self._row_title_font,
+            "preview_font": self._row_preview_font,
+            "meta_font": self._row_meta_font,
             "source": source,
             "timestamp": ts,
-            "height_job": None,
             "assigned_height": None,
         }
 
@@ -1089,17 +1140,12 @@ class ClipDenApp:
                 ),
                 wraplength=text_width,
             )
-        if widgets["height_job"] is not None:
-            self.root.after_cancel(widgets["height_job"])
-        widgets["height_job"] = self.root.after_idle(
-            lambda sid=s_id: self._fit_snippet_row(sid)
-        )
+        self._fit_snippet_row(s_id)
 
     def _fit_snippet_row(self, s_id: str) -> None:
         widgets = self._row_widgets.get(s_id)
         if not widgets:
             return
-        widgets["height_job"] = None
         # Measure the actual rendered labels after Tk has applied wrapping and fonts.
         labels = [widgets["title_label"]]
         if widgets["preview_label"] is not None:
@@ -1342,6 +1388,8 @@ class ClipDenApp:
             except Exception:
                 pass
             self._clear_msg_id = None
+
+        self._render_generation += 1
 
         try:
             self.monitor.stop()
