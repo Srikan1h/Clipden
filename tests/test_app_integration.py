@@ -43,7 +43,7 @@ def test_sidebar_canvas_rows_bootstrap_and_survive_refresh(tmp_path, monkeypatch
 
     root = tk.Tk()
     root.clipboard_get = lambda: ""
-    app = ClipDenApp(root, database=db)
+    app = ClipDenApp(root, database=db, clipboard_reader=lambda: "")
     root.deiconify()
     try:
         assert _pump_until(root, lambda: len(app._row_widgets) == 8)
@@ -52,18 +52,21 @@ def test_sidebar_canvas_rows_bootstrap_and_survive_refresh(tmp_path, monkeypatch
             root.update_idletasks()
             assert len(app._row_widgets) == min(app._render_next_index, len(app.snippets))
             for row in app._row_widgets.values():
-                card = row["card"]
-                assert card.winfo_ismapped()
-                assert card.winfo_height() > 20
-                assert card.inner.winfo_width() > 20
-                assert row["assigned_height"] == card.winfo_height()
+                assert app.list_canvas.type(row["card"]) == "polygon"
+                bounds = app.list_canvas.bbox(row["card"])
+                assert bounds is not None
+                assert bounds[3] - bounds[1] >= row["assigned_height"] - 2
             bounds = app.list_canvas.bbox("all")
             assert bounds is not None
             assert bounds[3] > 0
 
         assert_rows_are_mapped()
         assert app.list_canvas.bbox("all")[3] > app.list_canvas.winfo_height()
-        app._select_snippet(app.snippets[0])
+        first_bounds = app._row_widgets[app.snippets[0]["id"]]["bounds"]
+        app._on_list_canvas_click(SimpleNamespace(
+            x=(first_bounds[0] + first_bounds[2]) // 2,
+            y=(first_bounds[1] + first_bounds[3]) // 2,
+        ))
         assert app.detail_title.cget("text") == app.snippets[0]["title"]
 
         app.refresh_snippets()
@@ -95,6 +98,10 @@ def test_sidebar_canvas_rows_bootstrap_and_survive_refresh(tmp_path, monkeypatch
             ),
         )
         assert_rows_are_mapped()
+        app._scroll_snippet_list("moveto", 1.0)
+        current_last = app.snippets[app._render_next_index - 1]["id"]
+        app._focus_adjacent_snippet(current_last, 1)
+        assert len(app._row_widgets) == 10
 
         app.filter_var.set("Manual")
         app.refresh_snippets()
@@ -151,7 +158,7 @@ def test_large_history_renders_in_batches_and_cancels_stale_rows(tmp_path):
     root = tk.Tk()
     root.withdraw()
     root.clipboard_get = lambda: ""
-    app = ClipDenApp(root, database=db)
+    app = ClipDenApp(root, database=db, clipboard_reader=lambda: "")
     try:
         # A large result starts with one usable row and yields to Tk immediately.
         app._apply_snippets_to_ui(rows)
@@ -168,6 +175,20 @@ def test_large_history_renders_in_batches_and_cancels_stale_rows(tmp_path):
         app.on_closing()
 
 
+def test_ui_dispatch_does_not_read_clipboard_on_tk_thread(tmp_path):
+    db = DatabaseService(db_path=str(tmp_path / "no-ui-clipboard.db"))
+    root = tk.Tk()
+    root.withdraw()
+    clipboard_calls = []
+    root.clipboard_get = lambda: clipboard_calls.append(True) or ""
+    app = ClipDenApp(root, database=db, clipboard_reader=lambda: "")
+    try:
+        _pump_events(root, iterations=8, delay=0.02)
+        assert clipboard_calls == []
+    finally:
+        app.on_closing()
+
+
 def test_app_startup_search_filter_and_shutdown(tmp_path):
     db_file = tmp_path / "app_test.db"
     db = DatabaseService(db_path=str(db_file))
@@ -177,7 +198,7 @@ def test_app_startup_search_filter_and_shutdown(tmp_path):
     root = tk.Tk()
     root.withdraw()
     root.clipboard_get = lambda: ""
-    app = ClipDenApp(root, database=db)
+    app = ClipDenApp(root, database=db, clipboard_reader=lambda: "")
     _pump_events(root)
 
     from clipden.ui.widgets import MinimalScrollbar
@@ -319,42 +340,41 @@ def test_borderless_snippet_rows_preserve_hover_and_selection(tmp_path):
     )
     root = tk.Tk()
     root.withdraw()
-    app = ClipDenApp(root, database=db)
+    app = ClipDenApp(root, database=db, clipboard_reader=lambda: "")
     _pump_events(root)
 
     rows_by_title = {snippet["title"]: snippet for snippet in app.snippets}
     first, second = rows_by_title["First"], rows_by_title["Second"]
-    first_row = app._row_widgets[first["id"]]["card"]
-    second_row = app._row_widgets[second["id"]]["card"]
-    assert first_row._bg_color == "#1C1F26"
-    assert first_row._border_color == "#1C1F26"
-    assert app._row_widgets[first["id"]]["card"].pack_info()["pady"] == (0, 5)
+    first_row = app._row_widgets[first["id"]]
+    second_row = app._row_widgets[second["id"]]
+    assert app.list_canvas.itemcget(first_row["card"], "fill") == "#1C1F26"
+    assert app.list_canvas.itemcget(first_row["card"], "outline") == "#1C1F26"
+    assert first_row["assigned_height"] > 20
     long_snippet = rows_by_title[long_title]
     long_row = app._row_widgets[long_snippet["id"]]
     root.update_idletasks()
-    app._layout_snippet_row(long_snippet["id"], 60)
-    root.update_idletasks()
-    app._fit_snippet_row(long_snippet["id"])
-    assert long_row["title_label"].cget("text").endswith("…")
+    truncated_title = app._truncate_to_width(
+        long_row["title"], long_row["title_font"], 60
+    )
+    assert truncated_title.endswith("…")
     wrapped = app._wrap_preview_to_width(long_row["preview"], long_row["preview_font"], 60)
     assert len(wrapped.splitlines()) <= 2
     assert wrapped.endswith("…")
-    assert int(long_row["card"].cget("height")) > 20
-    assert int(long_row["card"].cget("height")) >= long_row["card"].inner.winfo_reqheight() + 20
+    assert long_row["assigned_height"] > 20
 
     app._select_snippet(first)
     app._on_row_focus(first["id"], True)
-    assert first_row._border_color == "#858A96"
+    assert app.list_canvas.itemcget(first_row["card"], "outline") == "#858A96"
     app._on_row_focus(first["id"], False)
-    assert first_row._border_color == "#1C1F26"
+    assert app.list_canvas.itemcget(first_row["card"], "outline") == "#1C1F26"
     app._on_row_hover(second["id"], True)
-    assert first_row._bg_color == "#242832"
-    assert second_row._bg_color == "#242832"
+    assert app.list_canvas.itemcget(first_row["card"], "fill") == "#242832"
+    assert app.list_canvas.itemcget(second_row["card"], "fill") == "#242832"
     app._hovered_snippet_ids.discard(second["id"])
     app._refresh_row_style(second["id"])
-    assert first_row._bg_color == "#242832"
-    assert first_row._border_color == "#1C1F26"
-    assert second_row._bg_color == "#1C1F26"
+    assert app.list_canvas.itemcget(first_row["card"], "fill") == "#242832"
+    assert app.list_canvas.itemcget(first_row["card"], "outline") == "#1C1F26"
+    assert app.list_canvas.itemcget(second_row["card"], "fill") == "#1C1F26"
 
     app.on_closing()
 
@@ -431,7 +451,7 @@ def test_settings_dialog_updates_poll_interval(tmp_path):
 
     root = tk.Tk()
     root.withdraw()
-    app = ClipDenApp(root, database=db)
+    app = ClipDenApp(root, database=db, clipboard_reader=lambda: "")
     _pump_events(root)
 
     try:

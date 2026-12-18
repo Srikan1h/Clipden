@@ -65,7 +65,7 @@ def test_repeated_toggle_stability():
 def test_gui_toggle_pause_resume():
     root = tk.Tk()
     root.withdraw()
-    app = ClipDenApp(root)
+    app = ClipDenApp(root, clipboard_reader=lambda: "")
 
     # Pump loop
     for _ in range(5):
@@ -96,4 +96,3 @@ def test_gui_toggle_pause_resume():
     assert app.pause_resume_btn.cget("text") == "⏸ Pause"
 
     app.on_closing()
-
