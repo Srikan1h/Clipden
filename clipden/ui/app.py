@@ -116,7 +116,12 @@ class _DeleteConfirmDialog(tk.Toplevel):
 
 
 class ClipDenApp:
-    def __init__(self, root: tk.Tk, database=None):
+    def __init__(
+        self,
+        root: tk.Tk,
+        database=None,
+        clipboard_reader: Optional[Callable[[], Optional[str]]] = None,
+    ):
         self.root = root
         self.root.title("clipden")
         self.root.geometry("1040x700")
@@ -133,6 +138,10 @@ class ClipDenApp:
 
         # Setup styling & fonts
         self.style = apply_styles(self.root)
+        ui_font = FONTS["ui"]
+        self._row_title_font = tkfont.Font(root=self.root, font=(ui_font, 10, "bold"))
+        self._row_preview_font = tkfont.Font(root=self.root, font=(ui_font, 9))
+        self._row_meta_font = tkfont.Font(root=self.root, font=(ui_font, 8))
 
         # State
         self.snippets: List[Dict[str, Any]] = []
@@ -143,7 +152,13 @@ class ClipDenApp:
         self._placeholder_active = True
         self._search_debounce_timer: Optional[threading.Timer] = None
         self._clear_msg_id: Optional[str] = None
-        self._cached_clipboard_text: Optional[str] = None
+        self._refresh_generation = 0
+        self._render_generation = 0
+        self._render_batch_size = 8
+        self._render_next_index = 0
+        self._rendered_height = 10
+        self._empty_message: Optional[str] = None
+        self._last_list_canvas_size: Optional[tuple] = None
 
         # Clipboard Monitor
         self.monitor = ClipboardMonitor(
@@ -151,7 +166,8 @@ class ClipDenApp:
             on_status_change=self._on_monitor_status_change_callback,
         )
         self.monitor.set_db_service(self._db_service)
-        self.monitor.set_clipboard_reader(self._get_clipboard_from_main_thread)
+        if clipboard_reader is not None:
+            self.monitor.set_clipboard_reader(clipboard_reader)
 
         # Build UI layout
         self._build_header()
@@ -185,11 +201,8 @@ class ClipDenApp:
                 parent=self.root,
             )
 
-    def _get_clipboard_from_main_thread(self) -> Optional[str]:
-        return self._cached_clipboard_text
-
     def _schedule_ui_queue_processor(self) -> None:
-        """Process dispatched UI calls and sample clipboard safely on the Tkinter main thread."""
+        """Process background notifications on Tk's thread without blocking on clipboard I/O."""
         while not self.ui_queue.empty():
             try:
                 task = self.ui_queue.get_nowait()
@@ -197,14 +210,8 @@ class ClipDenApp:
             except Exception as e:
                 print(f"[ClipDen] UI dispatch error: {e}")
 
-        if hasattr(self, "monitor") and not self.monitor.is_paused and not self._is_shutting_down:
-            try:
-                self._cached_clipboard_text = self.root.clipboard_get()
-            except Exception:
-                self._cached_clipboard_text = None
-
         if not self._is_shutting_down:
-            self._ui_queue_after_id = self.root.after(40, self._schedule_ui_queue_processor)
+            self._ui_queue_after_id = self.root.after(100, self._schedule_ui_queue_processor)
 
     def dispatch_to_ui(self, func: Callable[[], None]) -> None:
         """Enqueue a callable to be executed safely on the Tkinter main thread."""
@@ -402,10 +409,11 @@ class ClipDenApp:
             bg=COLORS["bg_panel"],
             highlightthickness=0,
             bd=0,
+            takefocus=1,
         )
         self.list_scroll = MinimalScrollbar(
             list_container,
-            command=self.list_canvas.yview,
+            command=self._scroll_snippet_list,
             parent_bg=COLORS["bg_panel"],
             width=5,
         )
@@ -414,19 +422,14 @@ class ClipDenApp:
         self.list_scroll.pack(side=tk.RIGHT, fill=tk.Y, padx=(6, 0))
         self.list_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        self.list_inner = tk.Frame(self.list_canvas, bg=COLORS["bg_panel"])
-        self._canvas_window = self.list_canvas.create_window(
-            (0, 0), window=self.list_inner, anchor=tk.NW
-        )
-
-        self.list_inner.bind(
-            "<Configure>",
-            lambda _: self.list_canvas.configure(scrollregion=self.list_canvas.bbox("all")),
-        )
-        self.list_canvas.bind(
-            "<Configure>",
-            lambda e: self.list_canvas.itemconfigure(self._canvas_window, width=e.width),
-        )
+        self.list_canvas.bind("<Configure>", self._on_list_canvas_configure)
+        self.list_canvas.bind("<Button-1>", self._on_list_canvas_click)
+        self.list_canvas.bind("<Motion>", self._on_list_canvas_motion)
+        self.list_canvas.bind("<Leave>", self._on_list_canvas_leave)
+        self.list_canvas.bind("<Up>", lambda event: self._focus_adjacent_snippet(self._focused_snippet_id, -1))
+        self.list_canvas.bind("<Down>", lambda event: self._focus_adjacent_snippet(self._focused_snippet_id, 1))
+        self.list_canvas.bind("<Return>", self._select_focused_snippet)
+        self.list_canvas.bind("<space>", self._select_focused_snippet)
         self.list_canvas.bind_all("<Button-4>", self._on_mousewheel)
         self.list_canvas.bind_all("<Button-5>", self._on_mousewheel)
         self.list_canvas.bind_all("<MouseWheel>", self._on_mousewheel)
@@ -708,6 +711,8 @@ class ClipDenApp:
             if units == 0:
                 units = -1 if event.delta > 0 else 1
             target.yview_scroll(units, "units")
+        if target is self.list_canvas:
+            self._maybe_render_more_snippets()
 
     def _wheel_target(self, event):
         widget = getattr(event, "widget", None)
@@ -824,6 +829,8 @@ class ClipDenApp:
         """Fetch snippets from local SQLite on a background thread and update the list."""
         if self._is_shutting_down:
             return
+        self._refresh_generation += 1
+        refresh_generation = self._refresh_generation
         search_query = self._get_search_query()
         source_val = self.filter_var.get().lower()
         source_filter = source_val if source_val in ("clipboard", "manual") else None
@@ -834,9 +841,13 @@ class ClipDenApp:
                     search_query=search_query if search_query else None,
                     source_filter=source_filter,
                 )
-                if self._is_shutting_down:
+                if self._is_shutting_down or refresh_generation != self._refresh_generation:
                     return
-                self.dispatch_to_ui(lambda: self._apply_snippets_to_ui(data, auto_select_first))
+                self.dispatch_to_ui(
+                    lambda: self._apply_snippets_to_ui(data, auto_select_first)
+                    if refresh_generation == self._refresh_generation
+                    else None
+                )
             except Exception as e:
                 if self._is_shutting_down:
                     return
@@ -848,18 +859,22 @@ class ClipDenApp:
         self, items: List[Dict[str, Any]], auto_select_first: bool = False
     ) -> None:
         self.snippets = items
-        ui_font = FONTS["ui"]
         current_selected_id = self.selected_snippet.get("id") if self.selected_snippet else None
+
+        self._render_generation += 1
+        render_generation = self._render_generation
+        self._render_next_index = 0
 
         # A filtered or searched result can be much shorter than the previous
         # scrollregion; return to the start so the new rows remain in the viewport.
         self.list_canvas.yview_moveto(0)
-
-        for child in self.list_inner.winfo_children():
-            child.destroy()
+        self.list_canvas.delete("snippet_row", "list_message")
         self._row_widgets.clear()
         self._hovered_snippet_ids.clear()
         self._focused_snippet_id = None
+        self._rendered_height = 10
+        self._empty_message = None
+        self.list_canvas.configure(scrollregion=(0, 0, max(1, self.list_canvas.winfo_width()), 1))
 
         self.count_lbl.config(text=f"{len(items)} snippet{'s' if len(items) != 1 else ''}")
 
@@ -869,24 +884,14 @@ class ClipDenApp:
                 if self._get_search_query() or self.filter_var.get() != "All"
                 else "No snippets yet.\nCopy text or click + New Snippet."
             )
-            tk.Label(
-                self.list_inner,
-                text=empty_text,
-                font=(ui_font, 10),
-                fg=COLORS["text_muted"],
-                bg=COLORS["bg_panel"],
-                justify=tk.CENTER,
-                pady=40,
-            ).pack(fill=tk.X, padx=16)
+            self._empty_message = empty_text
+            self._draw_empty_message()
             self._clear_detail_view()
             return
 
-        matched_snippet = None
-        for s in items:
-            s_id = s["id"]
-            if s_id == current_selected_id:
-                matched_snippet = s
-            self._create_snippet_row(s)
+        matched_snippet = next(
+            (snippet for snippet in items if snippet["id"] == current_selected_id), None
+        )
 
         if matched_snippet:
             self._select_snippet(matched_snippet)
@@ -895,120 +900,212 @@ class ClipDenApp:
         elif not self.selected_snippet:
             self._clear_detail_view()
 
+        self._render_snippet_batch(items, 0, render_generation)
+
+    def _render_snippet_batch(
+        self, items: List[Dict[str, Any]], start: int, generation: int
+    ) -> None:
+        """Create one page of rows, leaving the remaining history for scrolling."""
+        if self._is_shutting_down or generation != self._render_generation:
+            return
+
+        stop = min(start + self._render_batch_size, len(items))
+        selected_id = self.selected_snippet.get("id") if self.selected_snippet else None
+        for snippet in items[start:stop]:
+            self._create_snippet_row(snippet)
+            if snippet["id"] == selected_id:
+                self._refresh_row_style(snippet["id"])
+
+        self._render_next_index = stop
+        self.list_canvas.configure(scrollregion=self.list_canvas.bbox("all") or (0, 0, 1, 1))
+
+    def _render_more_snippets(self) -> None:
+        if self._render_next_index >= len(self.snippets):
+            return
+        self._render_snippet_batch(
+            self.snippets, self._render_next_index, self._render_generation
+        )
+
+    def _maybe_render_more_snippets(self) -> None:
+        if self._render_next_index >= len(self.snippets):
+            return
+        try:
+            _first, last = self.list_canvas.yview()
+        except tk.TclError:
+            return
+        if last >= 0.95:
+            self._render_more_snippets()
+
+    def _scroll_snippet_list(self, *args) -> None:
+        self.list_canvas.yview(*args)
+        self._maybe_render_more_snippets()
+
+    def _on_list_canvas_configure(self, event) -> None:
+        size = (max(1, event.width), max(1, event.height))
+        if size == self._last_list_canvas_size:
+            return
+        previous_size = self._last_list_canvas_size
+        self._last_list_canvas_size = size
+        if self._empty_message is not None:
+            self._draw_empty_message()
+        elif self._row_widgets and (
+            previous_size is None or size[0] != previous_size[0]
+        ):
+            visible_count = len(self._row_widgets)
+            scroll_position = self.list_canvas.yview()[0]
+            self.list_canvas.delete("snippet_row")
+            self._row_widgets.clear()
+            self._rendered_height = 10
+            for snippet in self.snippets[:visible_count]:
+                self._create_snippet_row(snippet)
+                if snippet["id"] == (self.selected_snippet or {}).get("id"):
+                    self._refresh_row_style(snippet["id"])
+            self._render_next_index = visible_count
+            self.list_canvas.configure(scrollregion=self.list_canvas.bbox("all") or (0, 0, 1, 1))
+            self.list_canvas.yview_moveto(scroll_position)
+
+    def _draw_empty_message(self) -> None:
+        if self._empty_message is None:
+            return
+        width = max(1, self.list_canvas.winfo_width())
+        height = max(1, self.list_canvas.winfo_height())
+        self.list_canvas.delete("list_message")
+        self.list_canvas.create_text(
+            width // 2,
+            max(30, height // 2),
+            text=self._empty_message,
+            width=max(1, width - 32),
+            font=(FONTS["ui"], 10),
+            fill=COLORS["text_muted"],
+            justify=tk.CENTER,
+            tags=("list_message",),
+        )
+        self.list_canvas.configure(scrollregion=(0, 0, width, height))
+
     def _create_snippet_row(self, snippet: Dict[str, Any]) -> None:
-        ui_font = FONTS["ui"]
         s_id = snippet["id"]
         title = snippet.get("title") or "Untitled"
         source_key = (snippet.get("source") or "clipboard").lower()
         source = source_key.capitalize()
         preview = get_snippet_preview(title, snippet.get("content", ""), source_key)
         ts = format_relative_timestamp(snippet.get("created_at", ""))
-
-        card = RoundedFrame(
-            self.list_inner,
-            radius=8,
-            bg_color=COLORS["bg_panel"],
-            border_color=COLORS["bg_panel"],
-            parent_bg=COLORS["bg_panel"],
-            padding=10,
-            height=1,
-            takefocus=1,
+        width = self.list_canvas.winfo_width()
+        if width <= 1:
+            width = self.list_canvas.winfo_reqwidth()
+        width = max(240, width)
+        card_left = 8
+        card_right = width - 8
+        text_left = card_left + 10
+        text_width = max(80, card_right - text_left - 10)
+        title_text = self._truncate_to_width(title, self._row_title_font, text_width)
+        preview_text = self._wrap_preview_to_width(preview, self._row_preview_font, text_width)
+        title_height = self._row_title_font.metrics("linespace")
+        preview_height = (
+            self._row_preview_font.metrics("linespace") * len(preview_text.splitlines())
+            if preview_text
+            else 0
         )
-        card.pack(fill=tk.X, pady=(0, 5))
-        card.config(cursor="hand2")
-
-        title_lbl = tk.Label(
-            card.inner,
-            text=title,
-            font=(ui_font, 10, "bold"),
-            fg=COLORS["text_primary"],
-            bg=COLORS["bg_panel"],
-            anchor=tk.W,
+        meta_height = self._row_meta_font.metrics("linespace")
+        top_padding, bottom_padding = 10, 10
+        meta_gap = 4 if preview_text else 2
+        row_height = (
+            top_padding
+            + title_height
+            + (2 if preview_text else 4)
+            + preview_height
+            + meta_gap
+            + meta_height
+            + bottom_padding
         )
-        title_lbl.pack(fill=tk.X, pady=(0, 2))
-
-        preview_lbl = None
-        if preview:
-            preview_lbl = tk.Label(
-                card.inner,
-                text=preview,
-                font=(ui_font, 9),
-                fg=COLORS["text_secondary"],
-                bg=COLORS["bg_panel"],
+        row_top = self._rendered_height
+        row_bottom = row_top + row_height
+        row_tag = f"snippet:{s_id}"
+        card_id = self.list_canvas.create_polygon(
+            self._rounded_rect_points(card_left, row_top, card_right, row_bottom, 8),
+            smooth=True,
+            fill=COLORS["bg_panel"],
+            outline=COLORS["bg_panel"],
+            width=1,
+            tags=("snippet_row", row_tag),
+        )
+        title_id = self.list_canvas.create_text(
+            text_left,
+            row_top + top_padding,
+            text=title_text,
+            font=self._row_title_font,
+            fill=COLORS["text_primary"],
+            anchor=tk.NW,
+            tags=("snippet_row", row_tag),
+        )
+        preview_id = None
+        preview_top = row_top + top_padding + title_height + 2
+        if preview_text:
+            preview_id = self.list_canvas.create_text(
+                text_left,
+                preview_top,
+                text=preview_text,
+                font=self._row_preview_font,
+                fill=COLORS["text_secondary"],
                 anchor=tk.NW,
                 justify=tk.LEFT,
+                tags=("snippet_row", row_tag),
             )
-            preview_lbl.pack(fill=tk.X, pady=(0, 4))
-
-        meta_row = tk.Frame(card.inner, bg=COLORS["bg_panel"])
-        meta_row.pack(fill=tk.X)
-        source_lbl = tk.Label(
-            meta_row,
+        meta_top = row_bottom - bottom_padding - meta_height
+        source_width = self._row_meta_font.measure(source)
+        timestamp_text = self._truncate_to_width(
+            ts, self._row_meta_font, max(0, text_width - source_width - 12)
+        )
+        source_id = self.list_canvas.create_text(
+            text_left,
+            meta_top,
             text=source,
-            font=(ui_font, 8),
-            fg=COLORS["text_muted"],
-            bg=COLORS["bg_panel"],
-            anchor=tk.W,
+            font=self._row_meta_font,
+            fill=COLORS["text_muted"],
+            anchor=tk.NW,
+            tags=("snippet_row", row_tag),
         )
-        source_lbl.pack(side=tk.LEFT)
-        timestamp_lbl = tk.Label(
-            meta_row,
-            text=ts,
-            font=(ui_font, 8),
-            fg=COLORS["text_muted"],
-            bg=COLORS["bg_panel"],
-            anchor=tk.E,
+        timestamp_id = self.list_canvas.create_text(
+            card_right - 10,
+            meta_top,
+            text=timestamp_text,
+            font=self._row_meta_font,
+            fill=COLORS["text_muted"],
+            anchor=tk.NE,
+            tags=("snippet_row", row_tag),
         )
-        timestamp_lbl.pack(side=tk.RIGHT)
-
-        labels = (title_lbl, source_lbl, timestamp_lbl, meta_row)
-        if preview_lbl is not None:
-            labels += (preview_lbl,)
-        members = (card, card.inner) + labels
-        title_font = tkfont.Font(root=self.root, font=(ui_font, 10, "bold"))
-        preview_font = tkfont.Font(root=self.root, font=(ui_font, 9))
-        meta_font = tkfont.Font(root=self.root, font=(ui_font, 8))
-
         self._row_widgets[s_id] = {
-            "card": card,
-            "labels": labels,
-            "title_label": title_lbl,
-            "preview_label": preview_lbl,
-            "meta_row": meta_row,
-            "timestamp_label": timestamp_lbl,
-            "members": members,
-            "title": title,
-            "preview": preview,
-            "title_font": title_font,
-            "preview_font": preview_font,
-            "meta_font": meta_font,
-            "source": source,
-            "timestamp": ts,
-            "height_job": None,
-            "assigned_height": None,
-        }
-
-        for widget in members:
-            widget.bind("<Button-1>", lambda _, s=snippet: self._select_snippet(s))
-            widget.bind("<Enter>", lambda _, sid=s_id: self._on_row_hover(sid, True))
-            widget.bind("<Leave>", lambda _, sid=s_id: self._on_row_hover(sid, False))
-        # The inner frame can be clipped when a row starts shorter than its 10 px
-        # inset. Measure from the row Canvas itself so first sizing does not depend
-        # on a Configure event from an embedded window that cannot yet be mapped.
-        card.bind(
-            "<Configure>",
-            lambda event, sid=s_id, inset=card._padding: self._layout_snippet_row(
-                sid, max(1, event.width - 2 * inset)
+            "card": card_id,
+            "labels": tuple(
+                item for item in (title_id, preview_id, source_id, timestamp_id)
+                if item is not None
             ),
-            add="+",
-        )
-        card.bind("<FocusIn>", lambda _event, sid=s_id: self._on_row_focus(sid, True))
-        card.bind("<FocusOut>", lambda _event, sid=s_id: self._on_row_focus(sid, False))
-        card.bind("<Return>", lambda _event, s=snippet: self._select_snippet(s))
-        card.bind("<space>", lambda _event, s=snippet: self._select_snippet(s))
-        card.bind("<Up>", lambda _event, sid=s_id: self._focus_adjacent_snippet(sid, -1))
-        card.bind("<Down>", lambda _event, sid=s_id: self._focus_adjacent_snippet(sid, 1))
-        self._layout_snippet_row(s_id, max(1, card.inner.winfo_width()))
+            "title_label": title_id,
+            "preview_label": preview_id,
+            "meta_row": None,
+            "timestamp_label": timestamp_id,
+            "members": (card_id, title_id, preview_id, source_id, timestamp_id),
+            "title": title,
+            "preview": preview_text,
+            "title_font": self._row_title_font,
+            "preview_font": self._row_preview_font,
+            "meta_font": self._row_meta_font,
+            "source": source,
+            "timestamp": timestamp_text,
+            "assigned_height": row_height,
+            "bounds": (card_left, row_top, card_right, row_bottom),
+        }
+        self._rendered_height = row_bottom + 5
+
+    @staticmethod
+    def _rounded_rect_points(
+        x1: float, y1: float, x2: float, y2: float, radius: float
+    ) -> List[float]:
+        radius = max(0.0, min(radius, (x2 - x1) / 2, (y2 - y1) / 2))
+        return [
+            x1 + radius, y1, x2 - radius, y1, x2, y1, x2, y1 + radius,
+            x2, y2 - radius, x2, y2, x2 - radius, y2, x1 + radius, y2,
+            x1, y2, x1, y2 - radius, x1, y1 + radius, x1, y1,
+        ]
 
     @staticmethod
     def _truncate_to_width(text: str, font: tkfont.Font, width: int) -> str:
@@ -1067,50 +1164,6 @@ class ClipDenApp:
                 lines[-1] = last
         return "\n".join(lines[:2])
 
-    def _layout_snippet_row(self, s_id: str, width: int) -> None:
-        widgets = self._row_widgets.get(s_id)
-        if not widgets or width < 24:
-            return
-        text_width = max(1, width)
-        widgets["title_label"].configure(
-            text=self._truncate_to_width(widgets["title"], widgets["title_font"], text_width)
-        )
-        source_width = widgets["meta_font"].measure(widgets["source"])
-        timestamp_width = max(0, text_width - source_width - 12)
-        widgets["timestamp_label"].configure(
-            text=self._truncate_to_width(
-                widgets["timestamp"], widgets["meta_font"], timestamp_width
-            )
-        )
-        if widgets["preview_label"] is not None:
-            widgets["preview_label"].configure(
-                text=self._wrap_preview_to_width(
-                    widgets["preview"], widgets["preview_font"], text_width
-                ),
-                wraplength=text_width,
-            )
-        if widgets["height_job"] is not None:
-            self.root.after_cancel(widgets["height_job"])
-        widgets["height_job"] = self.root.after_idle(
-            lambda sid=s_id: self._fit_snippet_row(sid)
-        )
-
-    def _fit_snippet_row(self, s_id: str) -> None:
-        widgets = self._row_widgets.get(s_id)
-        if not widgets:
-            return
-        widgets["height_job"] = None
-        # Measure the actual rendered labels after Tk has applied wrapping and fonts.
-        labels = [widgets["title_label"]]
-        if widgets["preview_label"] is not None:
-            labels.append(widgets["preview_label"])
-        labels.append(widgets["meta_row"])
-        spacing = 2 + (4 if widgets["preview_label"] is not None else 0)
-        height = 20 + spacing + sum(label.winfo_reqheight() for label in labels)
-        if height != widgets["assigned_height"]:
-            widgets["assigned_height"] = height
-            widgets["card"].configure(height=height)
-
     def _on_row_focus(self, s_id: str, focused: bool) -> None:
         if focused:
             self._focused_snippet_id = s_id
@@ -1118,36 +1171,94 @@ class ClipDenApp:
             self._focused_snippet_id = None
         self._refresh_row_style(s_id)
 
-    def _focus_adjacent_snippet(self, s_id: str, direction: int):
+    def _focus_adjacent_snippet(self, s_id: Optional[str], direction: int):
         ids = [snippet["id"] for snippet in self.snippets if snippet["id"] in self._row_widgets]
         try:
-            next_id = ids[max(0, min(len(ids) - 1, ids.index(s_id) + direction))]
-            self._row_widgets[next_id]["card"].focus_set()
+            current = ids.index(s_id) if s_id in ids else (0 if direction > 0 else len(ids) - 1)
+            if direction > 0 and current >= len(ids) - 1 and self._render_next_index < len(self.snippets):
+                self._render_more_snippets()
+                ids = [
+                    snippet["id"] for snippet in self.snippets
+                    if snippet["id"] in self._row_widgets
+                ]
+            next_id = ids[max(0, min(len(ids) - 1, current + direction))]
+            self._focused_snippet_id = next_id
+            self.list_canvas.focus_set()
+            snippet = next(item for item in self.snippets if item["id"] == next_id)
+            self._select_snippet(snippet)
+            self._scroll_row_into_view(next_id)
         except (ValueError, IndexError):
             pass
         return "break"
+
+    def _select_focused_snippet(self, _event=None):
+        s_id = self._focused_snippet_id
+        if s_id is None and self.selected_snippet:
+            s_id = self.selected_snippet.get("id")
+        snippet = next((item for item in self.snippets if item["id"] == s_id), None)
+        if snippet:
+            self._select_snippet(snippet)
+        return "break"
+
+    def _scroll_row_into_view(self, s_id: str) -> None:
+        row = self._row_widgets.get(s_id)
+        if not row:
+            return
+        _x1, y1, _x2, y2 = row["bounds"]
+        height = max(1, self.list_canvas.winfo_height())
+        first, last = self.list_canvas.yview()
+        top, bottom = first * self._rendered_height, last * self._rendered_height
+        if y1 < top:
+            self.list_canvas.yview_moveto(y1 / self._rendered_height)
+        elif y2 > bottom:
+            self.list_canvas.yview_moveto(max(0, (y2 - height) / self._rendered_height))
+
+    def _row_id_at(self, x: int, y: int) -> Optional[str]:
+        for item_id in reversed(self.list_canvas.find_overlapping(x, y, x, y)):
+            for tag in self.list_canvas.gettags(item_id):
+                if tag.startswith("snippet:"):
+                    return tag.removeprefix("snippet:")
+        return None
+
+    def _on_list_canvas_click(self, event) -> None:
+        s_id = self._row_id_at(event.x, event.y)
+        if s_id is None:
+            return
+        snippet = next((item for item in self.snippets if item["id"] == s_id), None)
+        if snippet:
+            self._focused_snippet_id = s_id
+            self.list_canvas.focus_set()
+            self._select_snippet(snippet)
+
+    def _on_list_canvas_motion(self, event) -> None:
+        s_id = self._row_id_at(event.x, event.y)
+        if s_id == getattr(self, "_canvas_hovered_id", None):
+            return
+        previous = getattr(self, "_canvas_hovered_id", None)
+        self._canvas_hovered_id = s_id
+        if previous:
+            self._on_row_hover(previous, False)
+        if s_id:
+            self._on_row_hover(s_id, True)
+        self.list_canvas.configure(cursor="hand2" if s_id else "arrow")
+
+    def _on_list_canvas_leave(self, _event=None) -> None:
+        previous = getattr(self, "_canvas_hovered_id", None)
+        self._canvas_hovered_id = None
+        if previous:
+            self._hovered_snippet_ids.discard(previous)
+            self._refresh_row_style(previous)
 
     def _on_row_hover(self, s_id: str, entering: bool) -> None:
         if entering:
             self._hovered_snippet_ids.add(s_id)
             self._refresh_row_style(s_id)
         elif s_id in self._row_widgets:
-            self.root.after_idle(lambda sid=s_id: self._sync_row_hover(sid))
+            self._hovered_snippet_ids.discard(s_id)
+            self._refresh_row_style(s_id)
 
     def _sync_row_hover(self, s_id: str) -> None:
-        widgets = self._row_widgets.get(s_id)
-        if not widgets:
-            return
-        pointer_widget = self.root.winfo_containing(
-            self.root.winfo_pointerx(), self.root.winfo_pointery()
-        )
-        inside = False
-        while pointer_widget is not None:
-            if pointer_widget in widgets["members"]:
-                inside = True
-                break
-            pointer_widget = getattr(pointer_widget, "master", None)
-        if inside:
+        if self._canvas_hovered_id == s_id:
             self._hovered_snippet_ids.add(s_id)
         else:
             self._hovered_snippet_ids.discard(s_id)
@@ -1161,9 +1272,7 @@ class ClipDenApp:
         active = s_id == selected_id or s_id in self._hovered_snippet_ids
         bg = COLORS["bg_elevated"] if active else COLORS["bg_panel"]
         border = COLORS["text_muted"] if s_id == self._focused_snippet_id else COLORS["bg_panel"]
-        widgets["card"].set_colors(bg_color=bg, border_color=border)
-        for lbl in widgets["labels"]:
-            lbl.configure(bg=bg)
+        self.list_canvas.itemconfigure(widgets["card"], fill=bg, outline=border)
 
     def _update_row_selection_styles(self, selected_id: Optional[str]) -> None:
         for s_id in self._row_widgets:
@@ -1342,6 +1451,8 @@ class ClipDenApp:
             except Exception:
                 pass
             self._clear_msg_id = None
+
+        self._render_generation += 1
 
         try:
             self.monitor.stop()

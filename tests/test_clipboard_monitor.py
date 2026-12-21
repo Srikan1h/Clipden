@@ -2,6 +2,8 @@
 Unit tests for ClipboardMonitor logic.
 """
 
+import threading
+import time
 from unittest.mock import MagicMock
 from clipden.clipboard_monitor import ClipboardMonitor
 
@@ -71,3 +73,64 @@ def test_monitor_pause_resume():
     monitor.resume()
     assert monitor.is_paused is False
 
+
+def test_start_primes_slow_clipboard_reader_on_worker_thread():
+    monitor = ClipboardMonitor()
+    reader_started = threading.Event()
+    second_read = threading.Event()
+    release_reader = threading.Event()
+    calls = []
+
+    def slow_reader():
+        calls.append(threading.current_thread().name)
+        if len(calls) == 1:
+            reader_started.set()
+            release_reader.wait(timeout=2)
+        else:
+            second_read.set()
+        return "Text already on the clipboard at launch"
+
+    monitor.set_clipboard_reader(slow_reader)
+    started_at = time.monotonic()
+    try:
+        monitor.start()
+        assert time.monotonic() - started_at < 0.25
+        assert reader_started.wait(timeout=1)
+        release_reader.set()
+        assert second_read.wait(timeout=2)
+        assert calls[0] == "ClipDen-Watcher"
+        assert monitor._queue.empty()  # Startup content is primed, not captured.
+    finally:
+        release_reader.set()
+        monitor.stop()
+
+
+def test_resume_primes_clipboard_reader_without_blocking_caller():
+    monitor = ClipboardMonitor()
+    first_read = threading.Event()
+    reader_started = threading.Event()
+    release_reader = threading.Event()
+
+    def initial_reader():
+        first_read.set()
+        return None
+
+    monitor.set_clipboard_reader(initial_reader)
+    monitor.start()
+    assert first_read.wait(timeout=1)
+    monitor.pause()
+
+    def slow_reader():
+        reader_started.set()
+        release_reader.wait(timeout=2)
+        return None
+
+    monitor.set_clipboard_reader(slow_reader)
+    started_at = time.monotonic()
+    try:
+        monitor.resume()
+        assert time.monotonic() - started_at < 0.25
+        assert reader_started.wait(timeout=1)
+    finally:
+        release_reader.set()
+        monitor.stop()

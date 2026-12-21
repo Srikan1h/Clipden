@@ -157,11 +157,6 @@ class ClipboardMonitor:
             self._stop_event.clear()
             self._monitor_stop_event.clear()
 
-        # Prime the current clipboard content so existing text is not auto-captured on startup
-        current_clip = self._read_clipboard()
-        if current_clip:
-            self._last_content_hash = self._hash_content(current_clip)
-
         # Start queue processor thread
         if not self._processor_thread or not self._processor_thread.is_alive():
             self._processor_thread = threading.Thread(
@@ -216,11 +211,6 @@ class ClipboardMonitor:
             self._is_paused = False
             self._is_running = True
             self._monitor_stop_event.clear()
-
-            # Refresh last seen hash so we don't capture what was copied during pause if user didn't want it
-            current_clip = self._read_clipboard()
-            if current_clip:
-                self._last_content_hash = self._hash_content(current_clip)
 
             # Ensure processor thread is running
             if not self._processor_thread or not self._processor_thread.is_alive():
@@ -327,12 +317,20 @@ class ClipboardMonitor:
         Background watcher loop.
         Monitors clipboard changes on Wayland/X11.
         """
+        # Prime once on the worker thread. Clipboard providers may take seconds
+        # to answer selection requests, so this must never run from Tk callbacks.
+        prime_clipboard = True
         while not self._stop_event.is_set() and not self._monitor_stop_event.is_set():
             poll_interval = config.poll_interval
             try:
                 if not self._is_paused:
                     clip_text = self._read_clipboard()
-                    if clip_text:
+                    if prime_clipboard:
+                        if clip_text:
+                            with self._lock:
+                                self._last_content_hash = self._hash_content(clip_text)
+                        prime_clipboard = False
+                    elif clip_text:
                         self._handle_new_clipboard_text(clip_text)
             except Exception as e:
                 print(f"[ClipboardMonitor] Loop error: {type(e).__name__}")
