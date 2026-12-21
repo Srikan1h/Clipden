@@ -7,10 +7,12 @@ snippets for local SQLite persistence.
 
 import atexit
 import hashlib
+import json
 import os
 import queue
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from typing import Callable, Optional, Set
@@ -198,6 +200,8 @@ class ClipboardMonitor:
         if thread_to_join and threading.current_thread() != thread_to_join:
             thread_to_join.join(timeout=1.0)
 
+        self._terminate_watch_proc()
+
         if self._on_status_change:
             self._on_status_change(False)
 
@@ -264,16 +268,7 @@ class ClipboardMonitor:
         if processor_to_join and threading.current_thread() != processor_to_join:
             processor_to_join.join(timeout=2.0)
 
-        if self._watch_proc:
-            try:
-                self._watch_proc.terminate()
-                self._watch_proc.wait(timeout=1.0)
-            except Exception:
-                try:
-                    self._watch_proc.kill()
-                except Exception:
-                    pass
-            self._watch_proc = None
+        self._terminate_watch_proc()
 
         if self._on_status_change:
             self._on_status_change(False)
@@ -312,11 +307,77 @@ class ClipboardMonitor:
         # Enqueue item for persistence
         self._queue.put({"title": title, "content": text, "source": "clipboard"})
 
+    def _terminate_watch_proc(self) -> None:
+        """Terminate the active wl-paste --watch subprocess if running."""
+        proc = self._watch_proc
+        self._watch_proc = None
+        if proc:
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.0)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+    def _watch_wayland_clipboard(self) -> None:
+        """Event-driven Wayland clipboard watcher using wl-paste --watch (zero polling)."""
+        cmd = [
+            "wl-paste",
+            "-n",
+            "-t",
+            "text",
+            "--watch",
+            sys.executable,
+            "-c",
+            "import sys, json; print(json.dumps(sys.stdin.read()), flush=True)",
+        ]
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+            self._watch_proc = proc
+        except Exception as e:
+            print(f"[ClipboardMonitor] Failed to start wl-paste --watch: {type(e).__name__}")
+            return
+
+        prime_clipboard = True
+        try:
+            assert proc.stdout is not None
+            for raw_line in proc.stdout:
+                if self._stop_event.is_set() or self._monitor_stop_event.is_set():
+                    break
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    clip_text = json.loads(line)
+                except Exception:
+                    continue
+                if prime_clipboard:
+                    if clip_text:
+                        with self._lock:
+                            self._last_content_hash = self._hash_content(clip_text)
+                    prime_clipboard = False
+                elif clip_text and not self._is_paused:
+                    self._handle_new_clipboard_text(clip_text)
+        finally:
+            self._terminate_watch_proc()
+
     def _monitor_loop(self) -> None:
         """
         Background watcher loop.
-        Monitors clipboard changes on Wayland/X11.
+        Uses event-driven wl-paste --watch on Wayland when available,
+        otherwise falls back to polling.
         """
+        if self._clipboard_reader is None and shutil.which("wl-paste"):
+            self._watch_wayland_clipboard()
+            return
+
         # Prime once on the worker thread. Clipboard providers may take seconds
         # to answer selection requests, so this must never run from Tk callbacks.
         prime_clipboard = True
