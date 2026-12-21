@@ -13,7 +13,7 @@ def main():
         print(f"ClipDen v{clipden.__version__}")
         sys.exit(0)
 
-    root = tk.Tk()
+    root = tk.Tk(className="clipden")
     app = ClipDenApp(root)
     root.mainloop()
 

@@ -4,11 +4,11 @@ Validates required fields (title, content) and returns updated data.
 """
 
 import tkinter as tk
-from tkinter import ttk
 from tkinter.scrolledtext import ScrolledText
 from typing import Callable, Optional, Tuple
 
 from clipden.ui.styles import COLORS, FONTS
+from clipden.ui.widgets import RoundedButton, RoundedFrame
 from clipden.utils import validate_snippet
 
 
@@ -24,8 +24,8 @@ class SnippetDialog(tk.Toplevel):
         super().__init__(parent)
         self.transient(parent)
         self.title(title_text)
-        self.geometry("560x520")
-        self.minsize(460, 400)
+        self.geometry("560x530")
+        self.minsize(460, 410)
         self.configure(bg=COLORS["bg_main"])
 
         self._on_save = on_save
@@ -33,17 +33,11 @@ class SnippetDialog(tk.Toplevel):
 
         self._build_ui(initial_title, initial_content)
 
-        # Center dialog relative to parent
         self.update_idletasks()
-        pw = parent.winfo_width()
-        ph = parent.winfo_height()
-        px = parent.winfo_rootx()
-        py = parent.winfo_rooty()
-        w = self.winfo_width()
-        h = self.winfo_height()
-        x = max(0, px + (pw - w) // 2)
-        y = max(0, py + (ph - h) // 2)
-        self.geometry(f"+{x}+{y}")
+        pw, ph = parent.winfo_width(), parent.winfo_height()
+        px, py = parent.winfo_rootx(), parent.winfo_rooty()
+        w, h = self.winfo_width(), self.winfo_height()
+        self.geometry(f"+{max(0, px + (pw - w) // 2)}+{max(0, py + (ph - h) // 2)}")
 
         self.grab_set()
         self.title_entry.focus_set()
@@ -52,92 +46,150 @@ class SnippetDialog(tk.Toplevel):
         ui_font = FONTS["ui"]
         mono_font = FONTS["mono"]
 
-        main_frame = ttk.Frame(self, padding=20, style="Main.TFrame")
-        main_frame.pack(fill=tk.BOTH, expand=True)
+        outer = tk.Frame(self, bg=COLORS["bg_main"], padx=14, pady=14)
+        outer.pack(fill=tk.BOTH, expand=True)
 
-        # Title Label & Entry
-        title_lbl = tk.Label(
-            main_frame,
+        card = RoundedFrame(
+            outer,
+            radius=12,
+            bg_color=COLORS["bg_panel"],
+            border_color=COLORS["border"],
+            parent_bg=COLORS["bg_main"],
+            padding=18,
+        )
+        card.pack(fill=tk.BOTH, expand=True)
+
+        # Title Label & Rounded Entry
+        tk.Label(
+            card.inner,
             text="Title",
             font=(ui_font, 10, "bold"),
-            bg=COLORS["bg_main"],
+            bg=COLORS["bg_panel"],
             fg=COLORS["text_secondary"],
             anchor=tk.W,
+        ).pack(fill=tk.X, pady=(0, 6))
+
+        title_box = RoundedFrame(
+            card.inner,
+            radius=9,
+            bg_color=COLORS["bg_elevated"],
+            border_color=COLORS["border"],
+            parent_bg=COLORS["bg_panel"],
+            padding=6,
+            height=36,
         )
-        title_lbl.pack(fill=tk.X, pady=(0, 6))
+        title_box.pack(fill=tk.X, pady=(0, 14))
 
         self.title_var = tk.StringVar(value=initial_title)
-        self.title_entry = ttk.Entry(
-            main_frame,
+        self.title_entry = tk.Entry(
+            title_box.inner,
             textvariable=self.title_var,
-            style="Dark.TEntry",
             font=(ui_font, 11),
-        )
-        self.title_entry.pack(fill=tk.X, pady=(0, 14))
-
-        # Content Label & Text Box
-        content_lbl = tk.Label(
-            main_frame,
-            text="Content",
-            font=(ui_font, 10, "bold"),
-            bg=COLORS["bg_main"],
-            fg=COLORS["text_secondary"],
-            anchor=tk.W,
-        )
-        content_lbl.pack(fill=tk.X, pady=(0, 6))
-
-        self.content_text = ScrolledText(
-            main_frame,
-            wrap=tk.WORD,
-            font=(mono_font, 10),
-            bg=COLORS["bg_panel"],
+            bg=COLORS["bg_elevated"],
             fg=COLORS["text_primary"],
             insertbackground=COLORS["accent"],
             selectbackground=COLORS["accent"],
             selectforeground=COLORS["text_primary"],
             relief=tk.FLAT,
-            highlightthickness=1,
-            highlightbackground=COLORS["border"],
-            highlightcolor=COLORS["accent"],
-            padx=10,
-            pady=10,
+            bd=0,
+            highlightthickness=0,
         )
-        self.content_text.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+        self.title_entry.pack(fill=tk.BOTH, expand=True, padx=4)
+        self.title_entry.bind(
+            "<FocusIn>", lambda _: title_box.set_colors(border_color=COLORS["accent"])
+        )
+        self.title_entry.bind(
+            "<FocusOut>", lambda _: title_box.set_colors(border_color=COLORS["border"])
+        )
+
+        # Content Label & Rounded Text Box
+        tk.Label(
+            card.inner,
+            text="Content",
+            font=(ui_font, 10, "bold"),
+            bg=COLORS["bg_panel"],
+            fg=COLORS["text_secondary"],
+            anchor=tk.W,
+        ).pack(fill=tk.X, pady=(0, 6))
+
+        content_box = RoundedFrame(
+            card.inner,
+            radius=9,
+            bg_color=COLORS["bg_main"],
+            border_color=COLORS["border"],
+            parent_bg=COLORS["bg_panel"],
+            padding=6,
+        )
+        content_box.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+
+        self.content_text = ScrolledText(
+            content_box.inner,
+            wrap=tk.WORD,
+            font=(mono_font, 10),
+            bg=COLORS["bg_main"],
+            fg=COLORS["text_primary"],
+            insertbackground=COLORS["accent"],
+            selectbackground=COLORS["accent"],
+            selectforeground=COLORS["text_primary"],
+            relief=tk.FLAT,
+            bd=0,
+            highlightthickness=0,
+            padx=6,
+            pady=6,
+        )
+        self.content_text.pack(fill=tk.BOTH, expand=True)
         if initial_content:
             self.content_text.insert("1.0", initial_content)
+        self.content_text.bind(
+            "<FocusIn>", lambda _: content_box.set_colors(border_color=COLORS["accent"])
+        )
+        self.content_text.bind(
+            "<FocusOut>", lambda _: content_box.set_colors(border_color=COLORS["border"])
+        )
 
         # Error / Validation Label
         self.error_label = tk.Label(
-            main_frame,
+            card.inner,
             text="",
             fg=COLORS["error"],
-            bg=COLORS["bg_main"],
+            bg=COLORS["bg_panel"],
             font=(ui_font, 9),
             anchor=tk.W,
         )
         self.error_label.pack(fill=tk.X, pady=(0, 10))
 
         # Button Bar
-        btn_frame = ttk.Frame(main_frame, style="Main.TFrame")
+        btn_frame = tk.Frame(card.inner, bg=COLORS["bg_panel"])
         btn_frame.pack(fill=tk.X, side=tk.BOTTOM)
 
-        cancel_btn = ttk.Button(
-            btn_frame,
-            text="Cancel",
-            style="Secondary.TButton",
-            command=self.destroy,
-        )
-        cancel_btn.pack(side=tk.RIGHT, padx=(8, 0))
-
-        save_btn = ttk.Button(
+        save_btn = RoundedButton(
             btn_frame,
             text="Save Snippet",
-            style="Primary.TButton",
             command=self._handle_save,
+            radius=9,
+            bg_color=COLORS["accent"],
+            hover_color=COLORS["accent_hover"],
+            active_color=COLORS["accent_active"],
+            border_color=COLORS["accent"],
+            fg_color=COLORS["text_primary"],
+            font=(ui_font, 10, "bold"),
+            width=124,
+            height=36,
+            parent_bg=COLORS["bg_panel"],
         )
         save_btn.pack(side=tk.RIGHT)
 
-        # Keybindings
+        cancel_btn = RoundedButton(
+            btn_frame,
+            text="Cancel",
+            command=self.destroy,
+            radius=9,
+            width=90,
+            height=36,
+            parent_bg=COLORS["bg_panel"],
+        )
+        cancel_btn.pack(side=tk.RIGHT, padx=(0, 8))
+
         self.bind("<Control-Return>", lambda _: self._handle_save())
         self.bind("<Escape>", lambda _: self.destroy())
 

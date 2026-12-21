@@ -9,4 +9,5 @@ Type=Application
 Categories=Utility;Office;GTK;
 Keywords=clipboard;history;manager;copy;paste;sqlite;
 StartupNotify=true
+StartupWMClass=clipden
 
