@@ -8,6 +8,6 @@ Terminal=false
 Type=Application
 Categories=Utility;Office;GTK;
 Keywords=clipboard;history;manager;copy;paste;sqlite;
-StartupNotify=true
+StartupNotify=false
 StartupWMClass=clipden
 
