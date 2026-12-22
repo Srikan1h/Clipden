@@ -19,7 +19,7 @@ The Debian package includes the application, its Python runtime, Tk resources, b
 
 ## Features
 
-- Automatically capture copied text, with pause and resume controls.
+- Capture copied text on X11 and Wayland compositors with event-based clipboard access. On GNOME Wayland, import the current text when ClipDen regains focus or by pressing **Import**; background polling can make Ubuntu Dock icons flicker.
 - Search snippets by title and content, and filter by Clipboard or Manual source.
 - Create, edit, copy and delete snippets.
 - Store clipboard history in local SQLite with owner-only file permissions where supported.

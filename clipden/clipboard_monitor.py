@@ -34,6 +34,7 @@ class ClipboardMonitor:
         self._queue: queue.Queue = queue.Queue()
         self._is_running = False
         self._is_paused = False
+        self._monitoring_error: Optional[str] = None
         self._lock = threading.Lock()
 
         # Deduplication and internal copy tracking
@@ -70,6 +71,10 @@ class ClipboardMonitor:
     @property
     def is_paused(self) -> bool:
         return self._is_paused
+
+    @property
+    def monitoring_error(self) -> Optional[str]:
+        return self._monitoring_error
 
     @property
     def is_worker_alive(self) -> bool:
@@ -156,6 +161,7 @@ class ClipboardMonitor:
                 return
             self._is_running = True
             self._is_paused = False
+            self._monitoring_error = None
             self._stop_event.clear()
             self._monitor_stop_event.clear()
 
@@ -214,6 +220,7 @@ class ClipboardMonitor:
 
             self._is_paused = False
             self._is_running = True
+            self._monitoring_error = None
             self._monitor_stop_event.clear()
 
             # Ensure processor thread is running
@@ -273,7 +280,7 @@ class ClipboardMonitor:
         if self._on_status_change:
             self._on_status_change(False)
 
-    def _handle_new_clipboard_text(self, text: str) -> None:
+    def _handle_new_clipboard_text(self, text: str, allow_when_paused: bool = False) -> None:
         """Evaluate new clipboard text and enqueue if valid."""
         if not text:
             return
@@ -286,7 +293,7 @@ class ClipboardMonitor:
         h = self._hash_content(text)
 
         with self._lock:
-            if self._is_paused:
+            if self._is_paused and not allow_when_paused:
                 return
 
             # Check if this was caused by ClipDen's own copy operation
@@ -343,6 +350,9 @@ class ClipboardMonitor:
             self._watch_proc = proc
         except Exception as e:
             print(f"[ClipboardMonitor] Failed to start wl-paste --watch: {type(e).__name__}")
+            self._monitoring_error = (
+                "This Wayland compositor does not support event-based clipboard monitoring."
+            )
             return
 
         prime_clipboard = True
@@ -368,12 +378,32 @@ class ClipboardMonitor:
         finally:
             self._terminate_watch_proc()
 
+        if (
+            not self._stop_event.is_set()
+            and not self._monitor_stop_event.is_set()
+            and proc.returncode not in (0, None)
+        ):
+            self._monitoring_error = (
+                "This Wayland compositor does not support event-based clipboard monitoring."
+            )
+
     def _monitor_loop(self) -> None:
         """
-        Background watcher loop.
-        Polls the system clipboard (via wl-paste on Wayland or pyperclip on X11)
-        because wl-paste --watch does not fire reliably on GNOME/Ubuntu Wayland.
+        Watch clipboard changes without repeatedly requesting clipboard contents.
+        Wayland uses wl-paste's event watcher; X11 and injected readers use polling.
         """
+        if self._clipboard_reader is None and shutil.which("wl-paste"):
+            self._watch_wayland_clipboard()
+            if not self._stop_event.is_set() and not self._monitor_stop_event.is_set():
+                if not self._monitoring_error:
+                    self._monitoring_error = "The Wayland clipboard watcher exited unexpectedly."
+                with self._lock:
+                    self._is_running = False
+                    self._is_paused = True
+                if self._on_status_change:
+                    self._on_status_change(False)
+            return
+
         # Prime once on the worker thread. Clipboard providers may take seconds
         # to answer selection requests, so this must never run from Tk callbacks.
         prime_clipboard = True

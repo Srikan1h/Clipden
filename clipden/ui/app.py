@@ -3,7 +3,9 @@ Main Desktop Application Window for ClipDen.
 Dark-first Linux clipboard manager with local SQLite persistence.
 """
 
+import os
 import queue
+import sys
 import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, font as tkfont
@@ -137,6 +139,16 @@ class ClipDenApp:
         self.root.minsize(780, 500)
         self.root.configure(bg=COLORS["bg_main"])
 
+        app_root = getattr(
+            sys,
+            "_MEIPASS",
+            os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")),
+        )
+        window_icon_path = os.path.join(app_root, "assets", "clipden.png")
+        if os.path.isfile(window_icon_path):
+            self._window_icon = tk.PhotoImage(file=window_icon_path)
+            self.root.iconphoto(True, self._window_icon)
+
         self._db_service = database or db_service
 
         # Thread-safe UI dispatch queue
@@ -193,6 +205,7 @@ class ClipDenApp:
         self.root.bind("<Control-f>", lambda _: self._focus_search())
         self.root.bind("<Control-c>", self._on_ctrl_c)
         self.root.bind("<Escape>", self._on_escape)
+        self.root.bind("<FocusIn>", self._on_main_window_focus, add="+")
 
         # Verify local SQLite storage before loading snippets and starting monitor
         db_ok, db_msg = self._db_service.test_connection()
@@ -858,6 +871,20 @@ class ClipDenApp:
             self._set_status("Monitoring active", COLORS["success"])
             self.show_flash_message("Monitoring resumed")
         else:
+            if self.monitor.monitoring_error:
+                self.pause_resume_btn.config(
+                    text="Import",
+                    icon="content_copy",
+                    tooltip="Import current clipboard text",
+                    command=self._import_clipboard_from_window,
+                )
+                self._set_status("Capture on return", COLORS["text_secondary"])
+                self.show_flash_message(
+                    "Return to ClipDen after copying to import clipboard text",
+                    duration_ms=6000,
+                )
+                return
+
             self.pause_resume_btn.config(
                 text="Resume",
                 icon="play_arrow",
@@ -868,6 +895,20 @@ class ClipDenApp:
 
     def _on_monitor_status_change_callback(self, is_active: bool) -> None:
         self.dispatch_to_ui(lambda: self._update_monitoring_ui(is_active))
+
+    def _on_main_window_focus(self, event=None) -> None:
+        """Import the current text clipboard when GNOME returns focus to ClipDen."""
+        if self.monitor.monitoring_error and event.widget.winfo_toplevel() == self.root:
+            self.root.after_idle(self._import_clipboard_from_window)
+
+    def _import_clipboard_from_window(self) -> None:
+        """Read clipboard through Tk while this window is focused, without wl-paste polling."""
+        try:
+            content = self.root.clipboard_get()
+        except tk.TclError:
+            return
+        if content:
+            self.monitor._handle_new_clipboard_text(content, allow_when_paused=True)
 
     def _on_snippet_captured_callback(self, snippet: dict) -> None:
         def on_ui():

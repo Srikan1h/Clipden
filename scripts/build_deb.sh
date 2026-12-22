@@ -53,7 +53,7 @@ rm -f "$INSTALL_OPT_DIR/.env" "$INSTALL_OPT_DIR/.env."*
 install -m 755 "$PROJECT_ROOT/packaging/debian/clipden-launcher" "$STAGING_DIR/usr/bin/clipden"
 install -m 644 "$PROJECT_ROOT/packaging/debian/clipden.desktop" "$STAGING_DIR/usr/share/applications/clipden.desktop"
 install -m 644 "$PROJECT_ROOT/assets/clipden.svg" "$STAGING_DIR/usr/share/icons/hicolor/scalable/apps/clipden.svg"
-install -m 644 "$PROJECT_ROOT/assets/clipden.png" "$STAGING_DIR/usr/share/icons/hicolor/128x128/apps/clipden.png"
+install -m 644 "$PROJECT_ROOT/assets/clipden-128.png" "$STAGING_DIR/usr/share/icons/hicolor/128x128/apps/clipden.png"
 install -m 644 "$PROJECT_ROOT/packaging/debian/control" "$DEBIAN_DIR/control"
 install -m 755 "$PROJECT_ROOT/packaging/debian/postinst" "$DEBIAN_DIR/postinst"
 install -m 755 "$PROJECT_ROOT/packaging/debian/postrm" "$DEBIAN_DIR/postrm"
