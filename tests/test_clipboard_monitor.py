@@ -47,6 +47,34 @@ def test_monitor_empty_text_ignored():
     assert monitor._queue.empty()
 
 
+def test_wayland_monitor_uses_event_watcher_instead_of_polling(monkeypatch):
+    status_changes = []
+    monitor = ClipboardMonitor(on_status_change=status_changes.append)
+    watch_calls = []
+    clipboard_reads = []
+
+    monkeypatch.setattr("clipden.clipboard_monitor.shutil.which", lambda _: "/usr/bin/wl-paste")
+
+    def watch_once():
+        watch_calls.append(True)
+        monitor._monitoring_error = "unsupported compositor"
+
+    def read_clipboard():
+        clipboard_reads.append(True)
+        monitor._monitor_stop_event.set()
+        return None
+
+    monitor._watch_wayland_clipboard = watch_once
+    monitor._read_clipboard = read_clipboard
+    monitor._monitor_loop()
+
+    assert watch_calls == [True]
+    assert clipboard_reads == []
+    assert monitor.is_paused
+    assert monitor.monitoring_error == "unsupported compositor"
+    assert status_changes == [False]
+
+
 def test_monitor_self_copy_ignored():
     monitor = ClipboardMonitor()
 

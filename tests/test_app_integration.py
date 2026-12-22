@@ -189,6 +189,27 @@ def test_ui_dispatch_does_not_read_clipboard_on_tk_thread(tmp_path):
         app.on_closing()
 
 
+def test_clipboard_is_imported_when_clipden_regains_focus(tmp_path):
+    from types import SimpleNamespace
+
+    db = DatabaseService(db_path=str(tmp_path / "focus-import.db"))
+    root = tk.Tk()
+    root.withdraw()
+    root.clipboard_get = lambda: "Copied while ClipDen was in the background"
+    app = ClipDenApp(root, database=db, clipboard_reader=lambda: "")
+    app.monitor._monitoring_error = "unsupported compositor"
+    captured = []
+    app.monitor._handle_new_clipboard_text = lambda content, allow_when_paused=False: captured.append(
+        (content, allow_when_paused)
+    )
+    try:
+        app._on_main_window_focus(SimpleNamespace(widget=root))
+        _pump_events(root, iterations=4, delay=0.02)
+        assert captured == [("Copied while ClipDen was in the background", True)]
+    finally:
+        app.on_closing()
+
+
 def test_app_startup_search_filter_and_shutdown(tmp_path):
     db_file = tmp_path / "app_test.db"
     db = DatabaseService(db_path=str(db_file))
