@@ -10,23 +10,26 @@ from tkinter import font as tkfont
 from tkinter import ttk
 from typing import Dict
 
-# Design tokens
+# Design tokens (Stitch dark theme)
 COLORS: Dict[str, str] = {
-    "bg_main": "#14161A",
-    "bg_panel": "#1C1F26",
-    "bg_elevated": "#242832",
-    "border": "#303540",
-    "accent": "#F47216",
-    "accent_hover": "#E0620C",
-    "accent_active": "#C85509",
-    "text_primary": "#F4F4F5",
-    "text_secondary": "#A1A1AA",
-    "text_muted": "#858A96",
-    "success": "#3FB950",
-    "error": "#E05252",
-    "danger_bg": "#3A1D1F",
-    "danger_hover": "#4D2528",
-    "selected_bg": "#242832",
+    "bg_main": "#111319",
+    "bg_panel": "#191B22",
+    "bg_elevated": "#282A30",
+    "bg_highest": "#33343B",
+    "border": "#424754",
+    "accent": "#ADC6FF",
+    "accent_hover": "#9BB8FF",
+    "accent_active": "#89AAFF",
+    "on_accent": "#002E6A",
+    "text_primary": "#E2E2EB",
+    "text_secondary": "#C2C6D6",
+    "text_muted": "#8C909F",
+    "success": "#34D399",
+    "error": "#FFB4AB",
+    "danger_bg": "#93000A",
+    "danger_hover": "#93000A",
+    "on_danger": "#FFDAD6",
+    "selected_bg": "#282A30",
 }
 
 FONTS: Dict[str, str] = {
@@ -37,16 +40,18 @@ FONTS: Dict[str, str] = {
 
 
 def _register_bundled_fonts() -> None:
-    """Register bundled TTF fonts with fontconfig on Linux before Tk resolves families."""
+    """Register every bundled TTF (Poppins, Bitcount, ...) with fontconfig before Tk resolves families."""
     base_dir = getattr(sys, "_MEIPASS", os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
-    font_path = os.path.join(base_dir, "assets", "fonts", "BitcountGridDouble-Regular.ttf")
-    if not os.path.exists(font_path):
+    fonts_dir = os.path.join(base_dir, "assets", "fonts")
+    if not os.path.isdir(fonts_dir):
         return
     try:
         fc = ctypes.CDLL("libfontconfig.so.1")
         fc.FcConfigAppFontAddFile.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         fc.FcConfigAppFontAddFile.restype = ctypes.c_int
-        fc.FcConfigAppFontAddFile(None, font_path.encode("utf-8"))
+        for name in sorted(os.listdir(fonts_dir)):
+            if name.lower().endswith((".ttf", ".otf")):
+                fc.FcConfigAppFontAddFile(None, os.path.join(fonts_dir, name).encode("utf-8"))
     except Exception:
         pass
 
@@ -66,7 +71,7 @@ def resolve_fonts(root: tk.Tk) -> Dict[str, str]:
         return default
 
     FONTS["wordmark"] = pick(
-        ("Bitcount Grid Double", "JetBrains Mono", "DejaVu Sans Mono", "Monospace"),
+        ("Poppins", "Bitcount Grid Double", "JetBrains Mono", "DejaVu Sans Mono", "Monospace"),
         "TkFixedFont",
     )
     FONTS["ui"] = pick(

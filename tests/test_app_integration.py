@@ -227,7 +227,7 @@ def test_app_startup_search_filter_and_shutdown(tmp_path):
         for button in (app.copy_btn, app.edit_btn, app.delete_btn)
     )
     assert all(
-        button._current_colors() == ("#242832", "#858A96", "#303540")
+        button._current_colors() == ("#282A30", "#8C909F", "#424754")
         for button in (app.copy_btn, app.edit_btn, app.delete_btn)
     )
     activated = []
@@ -245,9 +245,9 @@ def test_app_startup_search_filter_and_shutdown(tmp_path):
         button.cget("state") == tk.NORMAL
         for button in action_buttons
     )
-    assert app.copy_btn._current_colors() == ("#F47216", "#F4F4F5", "#F47216")
-    assert app.edit_btn._current_colors() == ("#242832", "#F4F4F5", "#303540")
-    assert app.delete_btn._current_colors() == ("#3A1D1F", "#E05252", "#E05252")
+    assert app.copy_btn._current_colors() == ("#ADC6FF", "#002E6A", "#ADC6FF")
+    assert app.edit_btn._current_colors() == ("#282A30", "#E2E2EB", "#424754")
+    assert app.delete_btn._current_colors() == ("#111319", "#FFB4AB", "#111319")
     app._clear_detail_view()
     assert all(
         button.cget("state") == tk.DISABLED
@@ -347,8 +347,8 @@ def test_borderless_snippet_rows_preserve_hover_and_selection(tmp_path):
     first, second = rows_by_title["First"], rows_by_title["Second"]
     first_row = app._row_widgets[first["id"]]
     second_row = app._row_widgets[second["id"]]
-    assert app.list_canvas.itemcget(first_row["card"], "fill") == "#1C1F26"
-    assert app.list_canvas.itemcget(first_row["card"], "outline") == "#1C1F26"
+    assert app.list_canvas.itemcget(first_row["card"], "fill") == "#191B22"
+    assert app.list_canvas.itemcget(first_row["card"], "outline") == "#282A30"
     assert first_row["assigned_height"] > 20
     long_snippet = rows_by_title[long_title]
     long_row = app._row_widgets[long_snippet["id"]]
@@ -364,17 +364,17 @@ def test_borderless_snippet_rows_preserve_hover_and_selection(tmp_path):
 
     app._select_snippet(first)
     app._on_row_focus(first["id"], True)
-    assert app.list_canvas.itemcget(first_row["card"], "outline") == "#858A96"
+    assert app.list_canvas.itemcget(first_row["card"], "outline") == "#282A30"
     app._on_row_focus(first["id"], False)
-    assert app.list_canvas.itemcget(first_row["card"], "outline") == "#1C1F26"
+    assert app.list_canvas.itemcget(first_row["card"], "outline") == "#282A30"
     app._on_row_hover(second["id"], True)
-    assert app.list_canvas.itemcget(first_row["card"], "fill") == "#242832"
-    assert app.list_canvas.itemcget(second_row["card"], "fill") == "#242832"
+    assert app.list_canvas.itemcget(first_row["card"], "fill") == "#282A30"
+    assert app.list_canvas.itemcget(second_row["card"], "fill") == "#282A30"
     app._hovered_snippet_ids.discard(second["id"])
     app._refresh_row_style(second["id"])
-    assert app.list_canvas.itemcget(first_row["card"], "fill") == "#242832"
-    assert app.list_canvas.itemcget(first_row["card"], "outline") == "#1C1F26"
-    assert app.list_canvas.itemcget(second_row["card"], "fill") == "#1C1F26"
+    assert app.list_canvas.itemcget(first_row["card"], "fill") == "#282A30"
+    assert app.list_canvas.itemcget(first_row["card"], "outline") == "#282A30"
+    assert app.list_canvas.itemcget(second_row["card"], "fill") == "#191B22"
 
     app.on_closing()
 

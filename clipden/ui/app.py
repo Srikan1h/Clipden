@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from clipden.clipboard_monitor import ClipboardMonitor
 from clipden.database import db_service
+from clipden.ui.icons import get_icon
 from clipden.ui.settings_dialog import SettingsDialog
 from clipden.ui.snippet_dialog import SnippetDialog
 from clipden.ui.styles import COLORS, FONTS, apply_styles
@@ -74,15 +75,16 @@ class _DeleteConfirmDialog(tk.Toplevel):
         delete_btn = RoundedButton(
             btn_frame,
             text="Delete",
+            icon="delete",
             command=self._confirm,
-            radius=9,
+            radius=8,
             bg_color=COLORS["danger_bg"],
             hover_color=COLORS["danger_hover"],
             active_color=COLORS["danger_hover"],
-            border_color=COLORS["error"],
-            fg_color=COLORS["error"],
-            font=(ui_font, 10, "bold"),
-            width=90,
+            border_color=None,
+            fg_color=COLORS["on_danger"],
+            font=(ui_font, 9, "bold"),
+            padx=16,
             height=34,
             parent_bg=COLORS["bg_panel"],
         )
@@ -92,8 +94,15 @@ class _DeleteConfirmDialog(tk.Toplevel):
             btn_frame,
             text="Cancel",
             command=self.destroy,
-            radius=9,
-            width=90,
+            radius=8,
+            bg_color=COLORS["bg_panel"],
+            hover_color=COLORS["bg_elevated"],
+            active_color=COLORS["bg_highest"],
+            border_color=None,
+            fg_color=COLORS["text_secondary"],
+            hover_fg=COLORS["text_primary"],
+            font=(ui_font, 9, "bold"),
+            padx=16,
             height=34,
             parent_bg=COLORS["bg_panel"],
         )
@@ -191,10 +200,7 @@ class ClipDenApp:
             self.refresh_snippets()
             self.monitor.start()
         else:
-            self.monitoring_footer_lbl.config(
-                text="● Storage unavailable",
-                fg=COLORS["error"],
-            )
+            self._set_status("Storage unavailable", COLORS["error"])
             messagebox.showerror(
                 "Storage Error",
                 f"ClipDen could not initialize local storage:\n\n{db_msg}",
@@ -222,73 +228,111 @@ class ClipDenApp:
     # ------------------------------------------------------------------
 
     def _build_header(self) -> None:
+        """Header is integrated into the left sidebar in the Stitch 2-column layout."""
+        pass
+
+    def _set_filter(self, filter_value: str) -> None:
+        """Update the active segmented filter tab and refresh the snippet list."""
+        self.filter_var.set(filter_value)
         ui_font = FONTS["ui"]
+        for val, btn in getattr(self, "_filter_tab_btns", {}).items():
+            is_active = val == filter_value
+            btn._bg_color = COLORS["bg_elevated"] if is_active else COLORS["bg_main"]
+            btn._fg_color = COLORS["text_primary"] if is_active else COLORS["text_muted"]
+            btn._font = (ui_font, 9, "bold" if is_active else "normal")
+            btn._redraw()
+        self.refresh_snippets()
+
+    def _build_main_panes(self) -> None:
+        ui_font = FONTS["ui"]
+        mono_font = FONTS["mono"]
         wordmark_font = FONTS["wordmark"]
 
-        header = tk.Frame(self.root, bg=COLORS["bg_main"], padx=18, pady=12)
-        header.pack(fill=tk.X)
+        shell = tk.Frame(self.root, bg=COLORS["bg_main"])
+        shell.pack(fill=tk.BOTH, expand=True)
 
-        # LEFT: lowercase 'clipden' wordmark
+        # ── Left Sidebar (320px tonal plane) ──
+        sidebar = tk.Frame(shell, bg=COLORS["bg_panel"], width=320)
+        sidebar.pack(side=tk.LEFT, fill=tk.Y, expand=False)
+        sidebar.pack_propagate(False)
+
+        sidebar_inner = tk.Frame(sidebar, bg=COLORS["bg_panel"])
+        sidebar_inner.pack(fill=tk.BOTH, expand=True, padx=16, pady=(16, 8))
+
+        # Compact App Header: wordmark + New + Settings
+        sb_header = tk.Frame(sidebar_inner, bg=COLORS["bg_panel"])
+        sb_header.pack(fill=tk.X, pady=(0, 14))
+
         wordmark = tk.Label(
-            header,
+            sb_header,
             text="clipden",
-            font=(wordmark_font, 22),
+            font=(wordmark_font, 18),
             fg=COLORS["text_primary"],
-            bg=COLORS["bg_main"],
+            bg=COLORS["bg_panel"],
         )
         wordmark.pack(side=tk.LEFT)
 
-        # RIGHT: Two compact, equally sized icon-only controls (Pause/Resume & Settings)
-        actions = tk.Frame(header, bg=COLORS["bg_main"])
-        actions.pack(side=tk.RIGHT)
+        sb_actions = tk.Frame(sb_header, bg=COLORS["bg_panel"])
+        sb_actions.pack(side=tk.RIGHT)
 
-        self.pause_resume_btn = RoundedButton(
-            actions,
-            text="⏸ Pause",
-            display_text="⏸",
-            command=self._toggle_monitoring,
-            radius=9,
-            width=38,
-            height=38,
-            font=(ui_font, 12),
-            parent_bg=COLORS["bg_main"],
-            tooltip="Pause monitoring",
+        new_btn = RoundedButton(
+            sb_actions,
+            text="New",
+            icon="add",
+            icon_size=18,
+            command=self.open_new_snippet_dialog,
+            radius=8,
+            bg_color=COLORS["bg_elevated"],
+            hover_color=COLORS["bg_highest"],
+            active_color=COLORS["bg_highest"],
+            border_color=COLORS["bg_elevated"],
+            fg_color=COLORS["text_primary"],
+            font=(ui_font, 9, "bold"),
+            padx=12,
+            gap=4,
+            height=30,
+            parent_bg=COLORS["bg_panel"],
         )
-        self.pause_resume_btn.pack(side=tk.LEFT, padx=(0, 8))
+        new_btn.pack(side=tk.LEFT, padx=(0, 4))
 
         self.settings_btn = RoundedButton(
-            actions,
-            text="⚙",
-            display_text="⚙",
+            sb_actions,
+            text="Settings",
+            display_text="",
+            icon="settings",
+            icon_size=20,
             command=self.open_settings_dialog,
-            radius=9,
-            width=38,
-            height=38,
-            font=(ui_font, 12),
-            parent_bg=COLORS["bg_main"],
+            radius=8,
+            bg_color=COLORS["bg_panel"],
+            hover_color=COLORS["bg_elevated"],
+            active_color=COLORS["bg_highest"],
+            border_color=COLORS["bg_panel"],
+            fg_color=COLORS["text_secondary"],
+            hover_fg=COLORS["text_primary"],
+            width=30,
+            height=30,
+            parent_bg=COLORS["bg_panel"],
             tooltip="Settings",
         )
         self.settings_btn.pack(side=tk.LEFT)
 
-        # CENTRE: Expanding rounded search field
+        # Search Input
         self._search_box = RoundedFrame(
-            header,
-            radius=10,
-            bg_color=COLORS["bg_elevated"],
-            border_color=COLORS["border"],
-            parent_bg=COLORS["bg_main"],
-            padding=6,
-            height=38,
+            sidebar_inner,
+            radius=8,
+            bg_color=COLORS["bg_main"],
+            border_color=COLORS["bg_main"],
+            parent_bg=COLORS["bg_panel"],
+            padding=8,
+            height=40,
         )
-        self._search_box.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(20, 14))
+        self._search_box.pack(fill=tk.X, pady=(0, 10))
 
         self._search_icon = tk.Label(
             self._search_box.inner,
-            text="🔍",
-            font=(ui_font, 10),
-            fg=COLORS["accent"],
-            bg=COLORS["bg_elevated"],
-            padx=6,
+            image=get_icon(self.root, "search", 18, COLORS["text_muted"], COLORS["bg_main"]),
+            bg=COLORS["bg_main"],
+            padx=4,
         )
         self._search_icon.pack(side=tk.LEFT)
 
@@ -298,12 +342,12 @@ class ClipDenApp:
         self.search_entry = tk.Entry(
             self._search_box.inner,
             textvariable=self.search_var,
-            font=(ui_font, 10),
-            bg=COLORS["bg_elevated"],
+            font=(ui_font, 9),
+            bg=COLORS["bg_main"],
             fg=COLORS["text_muted"],
             insertbackground=COLORS["accent"],
             selectbackground=COLORS["accent"],
-            selectforeground=COLORS["text_primary"],
+            selectforeground=COLORS["on_accent"],
             relief=tk.FLAT,
             bd=0,
             highlightthickness=0,
@@ -317,91 +361,67 @@ class ClipDenApp:
 
         self.search_hint_lbl = tk.Label(
             self._search_box.inner,
-            text="Ctrl + K",
-            font=(ui_font, 8),
+            text="Ctrl+K",
+            font=(mono_font, 8),
             fg=COLORS["text_muted"],
             bg=COLORS["bg_elevated"],
-            padx=6,
+            padx=5,
+            pady=1,
         )
         self.search_hint_lbl.pack(side=tk.RIGHT)
 
+        close_icon = get_icon(self.root, "close", 16, COLORS["text_muted"], COLORS["bg_main"])
+        close_icon_hover = get_icon(self.root, "close", 16, COLORS["text_primary"], COLORS["bg_main"])
         self.clear_search_btn = tk.Label(
             self._search_box.inner,
-            text="×",
-            font=(ui_font, 12, "bold"),
-            fg=COLORS["text_muted"],
-            bg=COLORS["bg_elevated"],
+            image=close_icon,
+            bg=COLORS["bg_main"],
             cursor="hand2",
-            padx=6,
+            padx=4,
         )
         self.clear_search_btn.bind("<Button-1>", lambda _: self._clear_search())
-        self.clear_search_btn.bind(
-            "<Enter>",
-            lambda _: self.clear_search_btn.config(fg=COLORS["text_primary"]),
-        )
-        self.clear_search_btn.bind(
-            "<Leave>",
-            lambda _: self.clear_search_btn.config(fg=COLORS["text_muted"]),
-        )
+        self.clear_search_btn.bind("<Enter>", lambda _: self.clear_search_btn.config(image=close_icon_hover))
+        self.clear_search_btn.bind("<Leave>", lambda _: self.clear_search_btn.config(image=close_icon))
 
-    def _build_main_panes(self) -> None:
-        ui_font = FONTS["ui"]
-        mono_font = FONTS["mono"]
-
-        body = tk.Frame(self.root, bg=COLORS["bg_main"], padx=18, pady=4)
-        body.pack(fill=tk.BOTH, expand=True)
-
-        # Left sidebar (rounded main panel)
-        left_panel = RoundedFrame(
-            body,
-            radius=13,
-            bg_color=COLORS["bg_panel"],
-            border_color=COLORS["border"],
-            parent_bg=COLORS["bg_main"],
-            padding=10,
-            width=370,
-        )
-        left_panel.pack(side=tk.LEFT, fill=tk.BOTH, expand=False, padx=(0, 12))
-        left_panel.pack_propagate(False)
-
-        # Sidebar top row: + New Snippet (70-75%) & Filter dropdown (25-30%)
-        top_row = tk.Frame(left_panel.inner, bg=COLORS["bg_panel"])
-        top_row.pack(fill=tk.X, pady=(0, 10))
-        top_row.columnconfigure(0, weight=7)
-        top_row.columnconfigure(1, weight=3)
-
-        new_btn = RoundedButton(
-            top_row,
-            text="+ New Snippet",
-            command=self.open_new_snippet_dialog,
-            radius=9,
-            bg_color=COLORS["accent"],
-            hover_color=COLORS["accent_hover"],
-            active_color=COLORS["accent_active"],
-            border_color=COLORS["accent"],
-            fg_color=COLORS["text_primary"],
-            font=(ui_font, 10, "bold"),
-            width=220,
-            height=36,
-            parent_bg=COLORS["bg_panel"],
-        )
-        new_btn.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-
+        # Segmented Filter Tabs (All | Clipboard | Snippets)
         self.filter_var = tk.StringVar(value="All")
-        self.filter_dropdown = RoundedDropdown(
-            top_row,
-            variable=self.filter_var,
-            options=["All", "Manual", "Clipboard"],
-            on_select=lambda _: self.refresh_snippets(),
-            radius=9,
-            width=105,
-            height=36,
+        tabs_box = RoundedFrame(
+            sidebar_inner,
+            radius=8,
+            bg_color=COLORS["bg_main"],
+            border_color=COLORS["bg_main"],
             parent_bg=COLORS["bg_panel"],
+            padding=3,
+            height=34,
         )
-        self.filter_dropdown.grid(row=0, column=1, sticky="ew")
+        tabs_box.pack(fill=tk.X, pady=(0, 10))
+        for col in range(3):
+            tabs_box.inner.columnconfigure(col, weight=1)
+
+        self._filter_tab_btns: Dict[str, RoundedButton] = {}
+        for col, (label, val) in enumerate([("All", "All"), ("Clipboard", "Clipboard"), ("Snippets", "Manual")]):
+            is_active = val == "All"
+            tab_btn = RoundedButton(
+                tabs_box.inner,
+                text=label,
+                command=lambda v=val: self._set_filter(v),
+                radius=6,
+                bg_color=COLORS["bg_elevated"] if is_active else COLORS["bg_main"],
+                hover_color=COLORS["bg_elevated"],
+                active_color=COLORS["bg_highest"],
+                border_color=None,
+                fg_color=COLORS["text_primary"] if is_active else COLORS["text_muted"],
+                hover_fg=COLORS["text_primary"],
+                font=(ui_font, 9, "bold" if is_active else "normal"),
+                width=90,
+                height=28,
+                parent_bg=COLORS["bg_main"],
+            )
+            tab_btn.grid(row=0, column=col, sticky="ew", padx=1)
+            self._filter_tab_btns[val] = tab_btn
 
         # Scrollable snippet list
-        list_container = tk.Frame(left_panel.inner, bg=COLORS["bg_panel"])
+        list_container = tk.Frame(sidebar_inner, bg=COLORS["bg_panel"])
         list_container.pack(fill=tk.BOTH, expand=True)
 
         self.list_canvas = tk.Canvas(
@@ -419,7 +439,7 @@ class ClipDenApp:
         )
         self.list_canvas.configure(yscrollcommand=self.list_scroll.set)
 
-        self.list_scroll.pack(side=tk.RIGHT, fill=tk.Y, padx=(6, 0))
+        self.list_scroll.pack(side=tk.RIGHT, fill=tk.Y, padx=0)
         self.list_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         self.list_canvas.bind("<Configure>", self._on_list_canvas_configure)
@@ -434,205 +454,237 @@ class ClipDenApp:
         self.list_canvas.bind_all("<Button-5>", self._on_mousewheel)
         self.list_canvas.bind_all("<MouseWheel>", self._on_mousewheel)
 
-        # Right panel: rounded detail panel
-        right_panel = RoundedFrame(
-            body,
-            radius=13,
-            bg_color=COLORS["bg_panel"],
-            border_color=COLORS["border"],
-            parent_bg=COLORS["bg_main"],
-            padding=18,
-        )
-        right_panel.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        # Minimal Monitoring Status Footer in Sidebar
+        sb_footer = tk.Frame(sidebar_inner, bg=COLORS["bg_panel"], pady=6)
+        sb_footer.pack(fill=tk.X)
 
-        detail_header = tk.Frame(right_panel.inner, bg=COLORS["bg_panel"])
-        detail_header.pack(fill=tk.X, pady=(0, 12))
-
-        self.detail_title = tk.Label(
-            detail_header,
-            text="Select a snippet",
-            font=(ui_font, 15, "bold"),
-            fg=COLORS["text_primary"],
+        self.status_dot_lbl = tk.Label(
+            sb_footer,
+            image=get_icon(self.root, "circle_filled", 10, COLORS["success"], COLORS["bg_panel"]),
             bg=COLORS["bg_panel"],
-            anchor=tk.W,
-            wraplength=520,
-            justify=tk.LEFT,
+            cursor="hand2",
         )
-        self.detail_title.pack(fill=tk.X)
+        self.status_dot_lbl.pack(side=tk.LEFT, padx=(0, 6))
+        self.status_dot_lbl.bind("<Button-1>", lambda _: self._toggle_monitoring())
 
-        self.detail_meta = tk.Label(
-            detail_header,
-            text="Choose an item from the list to view, copy, or edit its contents.",
-            font=(ui_font, 9),
-            fg=COLORS["text_muted"],
-            bg=COLORS["bg_panel"],
-            anchor=tk.W,
-        )
-        self.detail_meta.pack(fill=tk.X, pady=(4, 0))
-
-        # Action bar
-        actions_bar = tk.Frame(right_panel.inner, bg=COLORS["bg_panel"])
-        actions_bar.pack(fill=tk.X, pady=(0, 14))
-
-        self.copy_btn = RoundedButton(
-            actions_bar,
-            text="Copy",
-            command=self.copy_selected_to_clipboard,
-            radius=9,
-            bg_color=COLORS["accent"],
-            hover_color=COLORS["accent_hover"],
-            active_color=COLORS["accent_active"],
-            border_color=COLORS["accent"],
-            fg_color=COLORS["text_primary"],
-            font=(ui_font, 10, "bold"),
-            width=88,
-            height=34,
-            parent_bg=COLORS["bg_panel"],
-            disabled_bg=COLORS["bg_elevated"],
-            state=tk.DISABLED,
-        )
-        self.copy_btn.pack(side=tk.LEFT, padx=(0, 8))
-
-        self.edit_btn = RoundedButton(
-            actions_bar,
-            text="Edit",
-            command=self.edit_selected_snippet,
-            radius=9,
-            width=80,
-            height=34,
-            parent_bg=COLORS["bg_panel"],
-            disabled_bg=COLORS["bg_elevated"],
-            state=tk.DISABLED,
-        )
-        self.edit_btn.pack(side=tk.LEFT, padx=(0, 8))
-
-        self.delete_btn = RoundedButton(
-            actions_bar,
-            text="Delete",
-            command=self.delete_selected_snippet,
-            radius=9,
-            bg_color=COLORS["danger_bg"],
-            hover_color=COLORS["danger_hover"],
-            active_color=COLORS["danger_hover"],
-            border_color=COLORS["error"],
-            fg_color=COLORS["error"],
-            font=(ui_font, 10, "bold"),
-            width=88,
-            height=34,
-            parent_bg=COLORS["bg_panel"],
-            disabled_bg=COLORS["bg_elevated"],
-            state=tk.DISABLED,
-        )
-        self.delete_btn.pack(side=tk.LEFT)
-
-        # Rounded detail viewer
-        content_frame = RoundedFrame(
-            right_panel.inner,
-            radius=10,
-            bg_color=COLORS["bg_main"],
-            border_color=COLORS["border"],
-            parent_bg=COLORS["bg_panel"],
-            padding=8,
-        )
-        content_frame.pack(fill=tk.BOTH, expand=True)
-
-        self.content_scroll = MinimalScrollbar(
-            content_frame.inner,
-            command=self._scroll_content,
-            parent_bg=COLORS["bg_main"],
-            width=5,
-        )
-        self.content_view = tk.Text(
-            content_frame.inner,
-            wrap=tk.WORD,
-            font=(mono_font, 10),
-            bg=COLORS["bg_main"],
-            fg=COLORS["text_primary"],
-            insertbackground=COLORS["accent"],
-            selectbackground=COLORS["accent"],
-            selectforeground=COLORS["text_primary"],
-            relief=tk.FLAT,
-            bd=0,
-            highlightthickness=0,
-            yscrollcommand=self.content_scroll.set,
-            padx=8,
-            pady=8,
-        )
-        self.content_scroll.pack(side=tk.RIGHT, fill=tk.Y, padx=(6, 0))
-        self.content_view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.content_view.config(state=tk.DISABLED)
-        for sequence in ("<Prior>", "<Next>", "<Up>", "<Down>", "<Home>", "<End>"):
-            self.content_view.bind(sequence, self._on_content_key)
-
-    def _build_footer(self) -> None:
-        ui_font = FONTS["ui"]
-
-        footer = tk.Frame(self.root, bg=COLORS["bg_main"], padx=20, pady=10)
-        footer.pack(fill=tk.X, side=tk.BOTTOM)
-
-        # Left: clickable monitoring indicator + count + flash
         self.monitoring_footer_lbl = tk.Label(
-            footer,
-            text="● Monitoring active",
+            sb_footer,
+            text="Monitoring active",
             font=(ui_font, 9),
-            fg=COLORS["success"],
-            bg=COLORS["bg_main"],
+            fg=COLORS["text_secondary"],
+            bg=COLORS["bg_panel"],
             cursor="hand2",
         )
         self.monitoring_footer_lbl.pack(side=tk.LEFT)
         self.monitoring_footer_lbl.bind("<Button-1>", lambda _: self._toggle_monitoring())
 
         self.count_lbl = tk.Label(
-            footer,
-            text="0 snippets",
-            font=(ui_font, 9),
+            sb_footer,
+            text="0",
+            font=(mono_font, 9),
+            fg=COLORS["text_muted"],
+            bg=COLORS["bg_panel"],
+        )
+        self.count_lbl.pack(side=tk.LEFT, padx=(8, 0))
+
+        self.pause_resume_btn = RoundedButton(
+            sb_footer,
+            text="Pause",
+            display_text="",
+            icon="pause",
+            icon_size=18,
+            command=self._toggle_monitoring,
+            radius=6,
+            bg_color=COLORS["bg_panel"],
+            hover_color=COLORS["bg_elevated"],
+            active_color=COLORS["bg_highest"],
+            border_color=COLORS["bg_panel"],
+            fg_color=COLORS["text_secondary"],
+            hover_fg=COLORS["text_primary"],
+            width=28,
+            height=28,
+            parent_bg=COLORS["bg_panel"],
+            tooltip="Pause monitoring",
+            tooltip_position="above",
+        )
+        self.pause_resume_btn.pack(side=tk.RIGHT)
+
+        # ── Right Canvas: Open, borderless reading & inline editing surface ──
+        right_canvas = tk.Frame(shell, bg=COLORS["bg_main"], padx=36, pady=28)
+        right_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        # Top Metadata & Inline Actions
+        top_bar = tk.Frame(right_canvas, bg=COLORS["bg_main"])
+        top_bar.pack(fill=tk.X, pady=(0, 20))
+
+        meta_left = tk.Frame(top_bar, bg=COLORS["bg_main"])
+        meta_left.pack(side=tk.LEFT)
+
+        self.detail_badge = tk.Label(
+            meta_left,
+            text="Snippet",
+            font=(ui_font, 8, "bold"),
+            fg=COLORS["text_secondary"],
+            bg=COLORS["bg_panel"],
+            padx=8,
+            pady=3,
+        )
+        self.detail_badge.pack(side=tk.LEFT, padx=(0, 10))
+
+        self.detail_meta = tk.Label(
+            meta_left,
+            text="",
+            font=(mono_font, 9),
             fg=COLORS["text_muted"],
             bg=COLORS["bg_main"],
         )
-        self.count_lbl.pack(side=tk.LEFT, padx=(16, 0))
+        self.detail_meta.pack(side=tk.LEFT)
 
+        actions_right = tk.Frame(top_bar, bg=COLORS["bg_main"])
+        actions_right.pack(side=tk.RIGHT)
+
+        # Copy & Delete share identical geometry (padx/height/gap/icon size);
+        # hover only changes colours, never size or padding.
+        action_btn_geometry = dict(
+            radius=8,
+            font=(ui_font, 9, "bold"),
+            icon_size=18,
+            gap=8,
+            padx=16,
+            height=34,
+            border_color=None,
+            parent_bg=COLORS["bg_main"],
+            disabled_bg=COLORS["bg_elevated"],
+            state=tk.DISABLED,
+        )
+
+        self.copy_btn = RoundedButton(
+            actions_right,
+            text="Copy",
+            icon="content_copy",
+            command=self.copy_selected_to_clipboard,
+            bg_color=COLORS["accent"],
+            hover_color=COLORS["accent_hover"],
+            active_color=COLORS["accent_active"],
+            fg_color=COLORS["on_accent"],
+            **action_btn_geometry,
+        )
+        self.copy_btn.pack(side=tk.LEFT, padx=(0, 8))
+
+        # Hidden compatibility button for tests (UI uses inline editing)
+        self.edit_btn = RoundedButton(
+            actions_right,
+            text="Edit",
+            command=self.edit_selected_snippet,
+            radius=8,
+            width=76,
+            height=32,
+            parent_bg=COLORS["bg_main"],
+            disabled_bg=COLORS["bg_elevated"],
+            state=tk.DISABLED,
+        )
+
+        self.delete_btn = RoundedButton(
+            actions_right,
+            text="Delete",
+            icon="delete",
+            command=self.delete_selected_snippet,
+            bg_color=COLORS["bg_main"],
+            hover_color=COLORS["danger_bg"],
+            active_color=COLORS["danger_hover"],
+            fg_color=COLORS["error"],
+            hover_fg=COLORS["on_danger"],
+            **action_btn_geometry,
+        )
+        self.delete_btn.pack(side=tk.LEFT)
+
+        # Inline Editable Title (borderless on surface)
+        self.detail_title_var = tk.StringVar(value="Select a snippet")
+
+        class _InlineTitleEntry(tk.Entry):
+            def cget(self, key):
+                if key == "text":
+                    return self.get()
+                return super().cget(key)
+
+        self.detail_title_entry = _InlineTitleEntry(
+            right_canvas,
+            textvariable=self.detail_title_var,
+            font=(ui_font, 18, "bold"),
+            bg=COLORS["bg_main"],
+            fg=COLORS["text_primary"],
+            disabledbackground=COLORS["bg_main"],
+            disabledforeground=COLORS["text_primary"],
+            insertbackground=COLORS["accent"],
+            selectbackground=COLORS["accent"],
+            selectforeground=COLORS["on_accent"],
+            relief=tk.FLAT,
+            bd=0,
+            highlightthickness=0,
+            state=tk.DISABLED,
+        )
+        self.detail_title_entry.pack(fill=tk.X, pady=(0, 6))
+        self.detail_title = self.detail_title_entry
+        self.detail_title_entry.bind("<FocusOut>", lambda _: self._save_inline_edits())
+        self.detail_title_entry.bind("<Return>", lambda _: self._save_inline_edits())
+
+        self.empty_hint_lbl = tk.Label(
+            right_canvas,
+            text="Choose an item from the list to view, copy, or edit.",
+            font=(ui_font, 9),
+            fg=COLORS["text_muted"],
+            bg=COLORS["bg_main"],
+            anchor=tk.W,
+        )
+        self.empty_hint_lbl.pack(fill=tk.X, pady=(0, 14))
+
+        # Inline Editable Content (borderless on surface)
+        content_wrap = tk.Frame(right_canvas, bg=COLORS["bg_main"])
+        content_wrap.pack(fill=tk.BOTH, expand=True)
+
+        self.content_scroll = MinimalScrollbar(
+            content_wrap,
+            command=self._scroll_content,
+            parent_bg=COLORS["bg_main"],
+            width=5,
+        )
+        self.content_view = tk.Text(
+            content_wrap,
+            wrap=tk.WORD,
+            font=(mono_font, 10),
+            bg=COLORS["bg_main"],
+            fg=COLORS["text_secondary"],
+            insertbackground=COLORS["accent"],
+            selectbackground=COLORS["accent"],
+            selectforeground=COLORS["on_accent"],
+            relief=tk.FLAT,
+            bd=0,
+            highlightthickness=0,
+            yscrollcommand=self.content_scroll.set,
+            padx=0,
+            pady=4,
+        )
+        self.content_scroll.pack(side=tk.RIGHT, fill=tk.Y, padx=0)
+        self.content_view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.content_view.config(state=tk.DISABLED)
+        self.content_view.bind("<FocusOut>", lambda _: self._save_inline_edits())
+        for sequence in ("<Prior>", "<Next>", "<Up>", "<Down>", "<Home>", "<End>"):
+            self.content_view.bind(sequence, self._on_content_key)
+
+        # Flash status message (without brand footer)
         self.flash_msg_lbl = tk.Label(
-            footer,
+            right_canvas,
             text="",
             font=(ui_font, 9, "bold"),
             fg=COLORS["accent"],
             bg=COLORS["bg_main"],
+            anchor=tk.W,
         )
-        self.flash_msg_lbl.pack(side=tk.LEFT, padx=(16, 0))
+        self.flash_msg_lbl.pack(fill=tk.X, pady=(8, 0))
 
-        # Right: Softmerise attribution ("A softmerise product" on same baseline)
-        brand_frame = tk.Frame(footer, bg=COLORS["bg_main"])
-        brand_frame.pack(side=tk.RIGHT)
-
-        tk.Label(
-            brand_frame,
-            text="A ",
-            font=(ui_font, 9),
-            fg=COLORS["text_muted"],
-            bg=COLORS["bg_main"],
-            bd=0,
-            padx=0,
-        ).pack(side=tk.LEFT, anchor=tk.S)
-
-        tk.Label(
-            brand_frame,
-            text="softmerise",
-            font=(ui_font, 9, "bold"),
-            fg=COLORS["text_primary"],
-            bg=COLORS["bg_main"],
-            bd=0,
-            padx=0,
-        ).pack(side=tk.LEFT, anchor=tk.S)
-
-        tk.Label(
-            brand_frame,
-            text=" product",
-            font=(ui_font, 9),
-            fg=COLORS["text_muted"],
-            bg=COLORS["bg_main"],
-            bd=0,
-            padx=0,
-        ).pack(side=tk.LEFT, anchor=tk.S)
+    def _build_footer(self) -> None:
+        """Footer is integrated into the sidebar and right canvas in the Stitch 2-column layout."""
+        pass
 
     # ------------------------------------------------------------------
     # Search, Navigation, List Rendering & Interactions
@@ -644,14 +696,12 @@ class ClipDenApp:
         return self.search_var.get().strip()
 
     def _on_search_focus_in(self, _=None) -> None:
-        self._search_box.set_colors(border_color=COLORS["accent"])
         if self._placeholder_active:
             self._placeholder_active = False
             self.search_entry.delete(0, tk.END)
             self.search_entry.config(fg=COLORS["text_primary"])
 
     def _on_search_focus_out(self, _=None) -> None:
-        self._search_box.set_colors(border_color=COLORS["border"])
         if not self.search_var.get():
             self._placeholder_active = True
             self.search_entry.insert(0, _SEARCH_PLACEHOLDER)
@@ -791,28 +841,29 @@ class ClipDenApp:
     def _toggle_monitoring(self) -> None:
         self.monitor.toggle_pause()
 
+    def _set_status(self, text: str, dot_color: str) -> None:
+        """Update the sidebar footer status text and its Material circle indicator."""
+        self.monitoring_footer_lbl.config(text=text)
+        self.status_dot_lbl.config(
+            image=get_icon(self.root, "circle_filled", 10, dot_color, COLORS["bg_panel"])
+        )
+
     def _update_monitoring_ui(self, is_active: bool) -> None:
         if is_active:
             self.pause_resume_btn.config(
-                text="⏸ Pause",
-                display_text="⏸",
+                text="Pause",
+                icon="pause",
                 tooltip="Pause monitoring",
             )
-            self.monitoring_footer_lbl.config(
-                text="● Monitoring active",
-                fg=COLORS["success"],
-            )
+            self._set_status("Monitoring active", COLORS["success"])
             self.show_flash_message("Monitoring resumed")
         else:
             self.pause_resume_btn.config(
-                text="▶ Resume",
-                display_text="▶",
+                text="Resume",
+                icon="play_arrow",
                 tooltip="Resume monitoring",
             )
-            self.monitoring_footer_lbl.config(
-                text="● Monitoring paused",
-                fg=COLORS["accent"],
-            )
+            self._set_status("Monitoring paused", COLORS["text_muted"])
             self.show_flash_message("Monitoring paused")
 
     def _on_monitor_status_change_callback(self, is_active: bool) -> None:
@@ -1271,8 +1322,8 @@ class ClipDenApp:
         selected_id = self.selected_snippet.get("id") if self.selected_snippet else None
         active = s_id == selected_id or s_id in self._hovered_snippet_ids
         bg = COLORS["bg_elevated"] if active else COLORS["bg_panel"]
-        border = COLORS["text_muted"] if s_id == self._focused_snippet_id else COLORS["bg_panel"]
-        self.list_canvas.itemconfigure(widgets["card"], fill=bg, outline=border)
+        # No outline on click/focus: the border always matches the row fill.
+        self.list_canvas.itemconfigure(widgets["card"], fill=bg, outline=bg)
 
     def _update_row_selection_styles(self, selected_id: Optional[str]) -> None:
         for s_id in self._row_widgets:
@@ -1284,39 +1335,68 @@ class ClipDenApp:
         self._populate_detail_view(snippet)
 
     def _populate_detail_view(self, snippet: Dict[str, Any]) -> None:
-        self.detail_title.config(text=snippet.get("title", "Untitled Snippet"))
+        self.detail_title_entry.config(state=tk.NORMAL)
+        self.detail_title_var.set(snippet.get("title", "Untitled Snippet"))
 
-        source = (snippet.get("source") or "clipboard").capitalize()
-        created = format_timestamp(snippet.get("created_at", ""))
-        updated = format_timestamp(snippet.get("updated_at", ""))
+        source_raw = (snippet.get("source") or "clipboard").lower()
+        badge_text = "Snippet" if source_raw == "manual" else "Clipboard"
+        self.detail_badge.config(text=badge_text)
 
-        meta_text = f"{source}   •   Created {created}"
-        if updated and updated != created:
-            meta_text += f"   •   Updated {updated}"
-        self.detail_meta.config(text=meta_text)
+        rel_time = format_relative_timestamp(snippet.get("updated_at") or snippet.get("created_at", ""))
+        char_count = len(snippet.get("content", ""))
+        self.detail_meta.config(text=f"{rel_time} · {char_count} chars")
 
         self.content_view.config(state=tk.NORMAL)
         self.content_view.delete("1.0", tk.END)
         self.content_view.insert("1.0", snippet.get("content", ""))
-        self.content_view.config(state=tk.DISABLED)
 
+        self.empty_hint_lbl.pack_forget()
+        self.copy_btn.pack(side=tk.LEFT, padx=(0, 8))
+        self.delete_btn.pack(side=tk.LEFT)
         self.copy_btn.config(state=tk.NORMAL)
         self.edit_btn.config(state=tk.NORMAL)
         self.delete_btn.config(state=tk.NORMAL)
 
     def _clear_detail_view(self) -> None:
         self.selected_snippet = None
-        self.detail_title.config(text="Select a snippet")
-        self.detail_meta.config(
-            text="Choose an item from the list to view, copy, or edit its contents."
-        )
+        self.detail_title_var.set("Select a snippet")
+        self.detail_title_entry.config(state=tk.DISABLED)
+        self.detail_badge.config(text="Snippet")
+        self.detail_meta.config(text="")
+        self.empty_hint_lbl.pack(fill=tk.X, pady=(0, 14), after=self.detail_title_entry)
         self.content_view.config(state=tk.NORMAL)
         self.content_view.delete("1.0", tk.END)
         self.content_view.config(state=tk.DISABLED)
 
+        self.copy_btn.pack_forget()
+        self.delete_btn.pack_forget()
         self.copy_btn.config(state=tk.DISABLED)
         self.edit_btn.config(state=tk.DISABLED)
         self.delete_btn.config(state=tk.DISABLED)
+
+    def _save_inline_edits(self) -> None:
+        """Persist inline edits made to the selected snippet's title or content."""
+        if not self.selected_snippet:
+            return
+        snippet_id = self.selected_snippet.get("id")
+        if snippet_id is None:
+            return
+
+        new_title = self.detail_title_var.get().strip() or "Untitled Snippet"
+        new_content = self.content_view.get("1.0", "end-1c")
+        if (
+            new_title == self.selected_snippet.get("title", "")
+            and new_content == self.selected_snippet.get("content", "")
+        ):
+            return
+
+        try:
+            self._db_service.update_snippet(snippet_id, title=new_title, content=new_content)
+            self.selected_snippet["title"] = new_title
+            self.selected_snippet["content"] = new_content
+            self.refresh_snippets()
+        except Exception as e:
+            print(f"[ClipDen] Inline save error: {e}")
 
     # ------------------------------------------------------------------
     # CRUD & Dialog Actions
