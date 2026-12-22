@@ -371,18 +371,14 @@ class ClipboardMonitor:
     def _monitor_loop(self) -> None:
         """
         Background watcher loop.
-        Uses event-driven wl-paste --watch on Wayland when available,
-        otherwise falls back to polling.
+        Polls the system clipboard (via wl-paste on Wayland or pyperclip on X11)
+        because wl-paste --watch does not fire reliably on GNOME/Ubuntu Wayland.
         """
-        if self._clipboard_reader is None and shutil.which("wl-paste"):
-            self._watch_wayland_clipboard()
-            return
-
         # Prime once on the worker thread. Clipboard providers may take seconds
         # to answer selection requests, so this must never run from Tk callbacks.
         prime_clipboard = True
         while not self._stop_event.is_set() and not self._monitor_stop_event.is_set():
-            poll_interval = config.poll_interval
+            poll_interval = max(1.0, config.poll_interval)
             try:
                 if not self._is_paused:
                     clip_text = self._read_clipboard()
