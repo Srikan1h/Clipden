@@ -3,8 +3,10 @@ Lightweight Canvas-based rounded-corner widgets for ClipDen's dark-first Tkinter
 """
 
 import tkinter as tk
+from tkinter import font as tkfont
 from typing import Callable, List, Optional
 
+from clipden.ui.icons import get_icon
 from clipden.ui.styles import COLORS, FONTS
 
 
@@ -30,9 +32,10 @@ def _rounded_rect_points(x1: float, y1: float, x2: float, y2: float, r: float) -
 class _Tooltip:
     """Minimal dark tooltip for icon-only controls."""
 
-    def __init__(self, widget: tk.Widget, text_fn: Callable[[], str]):
+    def __init__(self, widget: tk.Widget, text_fn: Callable[[], str], position: str = "below"):
         self._widget = widget
         self._text_fn = text_fn
+        self._position = position
         self._tip: Optional[tk.Toplevel] = None
         widget.bind("<Enter>", self._show, add="+")
         widget.bind("<Leave>", self._hide, add="+")
@@ -57,6 +60,9 @@ class _Tooltip:
             pady=4,
         )
         lbl.pack(padx=1, pady=1)
+        if self._position == "above":
+            tip.update_idletasks()
+            y = self._widget.winfo_rooty() - tip.winfo_reqheight() - 6
         tip.wm_geometry(f"+{x}+{y}")
         self._tip = tip
 
@@ -77,7 +83,7 @@ class RoundedFrame(tk.Canvas):
         parent: tk.Misc,
         radius: int = 12,
         bg_color: str = COLORS["bg_panel"],
-        border_color: str = COLORS["border"],
+        border_color: Optional[str] = COLORS["border"],
         parent_bg: str = COLORS["bg_main"],
         padding: int = 0,
         **kwargs,
@@ -150,10 +156,10 @@ class RoundedButton(tk.Canvas):
         command: Optional[Callable[[], None]] = None,
         radius: int = 9,
         bg_color: str = COLORS["bg_elevated"],
-        hover_color: str = "#2E3340",
+        hover_color: str = COLORS["bg_highest"],
         active_color: str = COLORS["border"],
         disabled_bg: str = COLORS["bg_panel"],
-        border_color: str = COLORS["border"],
+        border_color: Optional[str] = COLORS["border"],
         fg_color: str = COLORS["text_primary"],
         disabled_fg: str = COLORS["text_muted"],
         font: Optional[tuple] = None,
@@ -162,7 +168,22 @@ class RoundedButton(tk.Canvas):
         parent_bg: str = COLORS["bg_main"],
         state: str = tk.NORMAL,
         tooltip: Optional[str] = None,
+        tooltip_position: str = "below",
+        icon: Optional[str] = None,
+        icon_size: int = 18,
+        hover_fg: Optional[str] = None,
+        padx: Optional[int] = None,
+        gap: int = 6,
     ):
+        self._icon = icon
+        self._icon_size = icon_size
+        self._gap = gap
+        self._measure_root = parent
+        self._font = font or (FONTS["ui"], 10)
+        self._display_text = display_text if display_text is not None else text
+        if padx is not None:
+            # Size the button from its content so horizontal padding is exact.
+            width = 2 * padx + self._content_width()
         super().__init__(
             parent,
             width=width,
@@ -174,7 +195,6 @@ class RoundedButton(tk.Canvas):
             cursor="hand2" if state == tk.NORMAL else "arrow",
         )
         self._text = text
-        self._display_text = display_text if display_text is not None else text
         self._command = command
         self._radius = radius
         self._bg_color = bg_color
@@ -183,8 +203,8 @@ class RoundedButton(tk.Canvas):
         self._disabled_bg = disabled_bg
         self._border_color = border_color
         self._fg_color = fg_color
+        self._hover_fg = hover_fg or fg_color
         self._disabled_fg = disabled_fg
-        self._font = font or (FONTS["ui"], 10)
         self._state = state
         self._hovered = False
         self._pressed = False
@@ -193,6 +213,7 @@ class RoundedButton(tk.Canvas):
 
         self._rect_id: Optional[int] = None
         self._text_id: Optional[int] = None
+        self._icon_id: Optional[int] = None
 
         self.bind("<Configure>", lambda _: self._redraw())
         self.bind("<Enter>", self._on_enter)
@@ -205,7 +226,7 @@ class RoundedButton(tk.Canvas):
         self.bind("<space>", self._on_key_activate)
 
         if tooltip is not None:
-            _Tooltip(self, lambda: self._tooltip_text or "")
+            _Tooltip(self, lambda: self._tooltip_text or "", position=tooltip_position)
 
     def cget(self, key: str):
         if key == "text":
@@ -219,6 +240,8 @@ class RoundedButton(tk.Canvas):
             self._text = kwargs.pop("text")
         if "display_text" in kwargs:
             self._display_text = kwargs.pop("display_text")
+        if "icon" in kwargs:
+            self._icon = kwargs.pop("icon")
         if "tooltip" in kwargs:
             self._tooltip_text = kwargs.pop("tooltip")
         if "state" in kwargs:
@@ -237,12 +260,26 @@ class RoundedButton(tk.Canvas):
     def _current_colors(self):
         if self._state == tk.DISABLED:
             return self._disabled_bg, self._disabled_fg, COLORS["border"]
-        outline = COLORS["accent"] if self._focused else self._border_color
+        outline_for = lambda fill: (  # noqa: E731
+            COLORS["accent"] if self._focused
+            else (self._border_color if self._border_color is not None else fill)
+        )
         if self._pressed:
-            return self._active_color, self._fg_color, outline
+            return self._active_color, self._hover_fg, outline_for(self._active_color)
         if self._hovered:
-            return self._hover_color, self._fg_color, outline
-        return self._bg_color, self._fg_color, outline
+            return self._hover_color, self._hover_fg, outline_for(self._hover_color)
+        return self._bg_color, self._fg_color, outline_for(self._bg_color)
+
+    def _text_width(self) -> int:
+        if not self._display_text:
+            return 0
+        return tkfont.Font(root=self._measure_root, font=self._font).measure(self._display_text)
+
+    def _content_width(self) -> int:
+        text_w = self._text_width()
+        icon_w = self._icon_size if self._icon else 0
+        gap = self._gap if (icon_w and text_w) else 0
+        return icon_w + gap + text_w
 
     def _redraw(self) -> None:
         w = self.winfo_width()
@@ -251,17 +288,29 @@ class RoundedButton(tk.Canvas):
             return
         fill, fg, outline = self._current_colors()
         pts = _rounded_rect_points(1, 1, w - 1, h - 1, self._radius)
+
+        # Content (icon + label) is centred as one group; geometry never depends on state.
+        text_w = self._text_width()
+        icon_w = self._icon_size if self._icon else 0
+        gap = self._gap if (icon_w and text_w) else 0
+        left = round((w - (icon_w + gap + text_w)) / 2)
+        image = get_icon(self, self._icon, self._icon_size, fg, fill) if self._icon else ""
+
         if self._rect_id is None:
             self._rect_id = self.create_polygon(
                 pts, smooth=True, fill=fill, outline=outline, width=1
             )
+            self._icon_id = self.create_image(left, h / 2, image=image, anchor=tk.W)
             self._text_id = self.create_text(
-                w / 2, h / 2, text=self._display_text, fill=fg, font=self._font
+                left + icon_w + gap, h / 2, text=self._display_text, fill=fg,
+                font=self._font, anchor=tk.W,
             )
         else:
             self.coords(self._rect_id, *pts)
             self.itemconfigure(self._rect_id, fill=fill, outline=outline)
-            self.coords(self._text_id, w / 2, h / 2)
+            self.coords(self._icon_id, left, h / 2)
+            self.itemconfigure(self._icon_id, image=image)
+            self.coords(self._text_id, left + icon_w + gap, h / 2)
             self.itemconfigure(self._text_id, text=self._display_text, fill=fg, font=self._font)
 
     def _on_enter(self, _=None) -> None:
@@ -391,11 +440,10 @@ class RoundedDropdown(tk.Canvas):
             row.pack_propagate(False)
             indicator = tk.Label(
                 row,
-                text="✓" if selected else "",
-                width=3,
+                image=get_icon(self, "check", 16, COLORS["accent"], COLORS["bg_elevated"])
+                if selected else "",
+                width=24,
                 bg=COLORS["bg_elevated"],
-                fg=COLORS["accent"],
-                font=(FONTS["ui"], 9, "bold"),
             )
             indicator.pack(side=tk.LEFT, fill=tk.Y)
             label = tk.Label(
@@ -414,7 +462,7 @@ class RoundedDropdown(tk.Canvas):
                     widget.configure(bg=color)
 
             for widget in (row, indicator, label):
-                widget.bind("<Enter>", lambda _event: set_row_color("#343A47"))
+                widget.bind("<Enter>", lambda _event: set_row_color(COLORS["bg_highest"]))
                 widget.bind("<Leave>", lambda _event: set_row_color(COLORS["bg_elevated"]))
                 widget.bind("<Button-1>", lambda _event, value=option: self._choose(value))
 
@@ -496,8 +544,9 @@ class RoundedDropdown(tk.Canvas):
         h = self.winfo_height()
         if w < 4 or h < 4:
             return
-        fill = "#2E3340" if self._hovered else COLORS["bg_elevated"]
+        fill = COLORS["bg_highest"] if self._hovered else COLORS["bg_elevated"]
         outline = COLORS["accent"] if self._focused else COLORS["border"]
+        chevron = get_icon(self, "expand_more", 18, COLORS["text_secondary"], fill)
         pts = _rounded_rect_points(1, 1, w - 1, h - 1, self._radius)
         text = self._var.get() or self._items[0]
 
@@ -509,16 +558,16 @@ class RoundedDropdown(tk.Canvas):
                 12, h / 2, text=text, fill=COLORS["text_primary"],
                 font=(FONTS["ui"], 9, "bold"), anchor=tk.W,
             )
-            self._chevron_id = self.create_text(
-                w - 12, h / 2, text="▾", fill=COLORS["text_secondary"],
-                font=(FONTS["ui"], 9), anchor=tk.E,
+            self._chevron_id = self.create_image(
+                w - 8, h / 2, image=chevron, anchor=tk.E,
             )
         else:
             self.coords(self._rect_id, *pts)
             self.itemconfigure(self._rect_id, fill=fill, outline=outline)
             self.coords(self._label_id, 12, h / 2)
             self.itemconfigure(self._label_id, text=text)
-            self.coords(self._chevron_id, w - 12, h / 2)
+            self.coords(self._chevron_id, w - 8, h / 2)
+            self.itemconfigure(self._chevron_id, image=chevron)
 
 
 class MinimalScrollbar(tk.Canvas):

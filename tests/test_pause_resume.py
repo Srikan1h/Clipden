@@ -73,7 +73,7 @@ def test_gui_toggle_pause_resume():
         time.sleep(0.02)
 
     assert app.monitor.is_worker_alive is True
-    assert app.pause_resume_btn.cget("text") == "⏸ Pause"
+    assert app.pause_resume_btn.cget("text") == "Pause"
 
     # Toggle to Pause
     app._toggle_monitoring()
@@ -83,7 +83,7 @@ def test_gui_toggle_pause_resume():
 
     assert app.monitor.is_paused is True
     assert app.monitor.is_worker_alive is False
-    assert app.pause_resume_btn.cget("text") == "▶ Resume"
+    assert app.pause_resume_btn.cget("text") == "Resume"
 
     # Toggle to Resume
     app._toggle_monitoring()
@@ -93,6 +93,6 @@ def test_gui_toggle_pause_resume():
 
     assert app.monitor.is_paused is False
     assert app.monitor.is_worker_alive is True
-    assert app.pause_resume_btn.cget("text") == "⏸ Pause"
+    assert app.pause_resume_btn.cget("text") == "Pause"
 
     app.on_closing()
